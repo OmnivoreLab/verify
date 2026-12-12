@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+.env
+.env.*
+*.pem
+*.key
+
+# Public certificates that must ship (no private keys): the pinned AWS Nitro root.
+!crates/caphub-verify/roots/aws-nitro-enclaves-root-g1.pem

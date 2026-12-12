@@ -1,0 +1,53 @@
+# CI for verify (the caphub CLI). Read-only token; actions pinned by commit; toolchain image pinned
+# by digest. Never add a cache of $CARGO_HOME/git: fork PRs could restore it.
+name: ci
+on:
+  # Actions spend: master and PRs into master only (never on pb/* pushes).
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_DENY_VERSION: "0.21.0" # newest that builds on the pinned rustc 1.94
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --workspace --locked
+      - run: scripts/test-cargo-direct.sh # cargo.sh direct mode (in-container cases)
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Same line as ci/rust-tools/Dockerfile (local image for scripts/cargo.sh clippy / fmt).
+      - run: rustup component add --toolchain 1.94.1 clippy rustfmt
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo fmt --all -- --check
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-deny --locked --version "$CARGO_DENY_VERSION"
+      - run: cargo deny --locked check advisories bans licenses sources

@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry signalling pb-ledger about its PCR0 allow-list (FORMATS 31)
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=60s
+Unit=caphub-pcr0-allow-signal.service
+
+[Install]
+WantedBy=timers.target

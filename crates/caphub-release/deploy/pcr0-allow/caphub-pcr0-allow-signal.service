@@ -1,0 +1,16 @@
+# Signals pb-ledger when its PCR0 allow-list changed (root: only root may signal it).
+[Unit]
+Description=Tell pb-ledger to re-read its PCR0 allow-list (FORMATS 31)
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/caphub/pcr0-allow.env
+StateDirectory=caphub-pcr0-signal
+StateDirectoryMode=0700
+# STATE on the command line: an EnvironmentFile line cannot move it.
+ExecStart=/usr/bin/env STATE=/var/lib/caphub-pcr0-signal/signalled.sha256 /usr/local/lib/caphub/pcr0-allow-signal.sh
+TimeoutStartSec=30s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

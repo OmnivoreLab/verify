@@ -1,0 +1,34 @@
+{
+  "record": {
+    "v": 1,
+    "key_ref": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+    "kms_key_arn": "arn:aws:kms:eu-central-1:111122223333:key/00000000-0000-0000-0000-000000000000",
+    "seq": 1,
+    "prev_hash": null,
+    "owner": "7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880",
+    "exchange": "bybit",
+    "exchange_key_id": "XBAPIKEY-EXAMPLE",
+    "key_spec": "rsa2048",
+    "intake": "bring_your_own",
+    "tenant": null,
+    "status": {"state": "pending_verification"},
+    "verification": null,
+    "cause": "ecee56952a96473b8ed6875a2655fc27420d1b2ecbeb5e5734ccbdc5a240d9eb",
+    "at": 1796600000000
+  },
+  "proof": {
+    "kind": "statement",
+    "signed": {
+      "statement": {
+        "body": {"exchange_key_id": "XBAPIKEY-EXAMPLE", "exchange": "bybit", "intake": "bring_your_own", "key_spec": "rsa2048", "kind": "connect_key", "label": "Main account"},
+        "identity": "7105b703807248dc0d049873204967df342c6c3fb380c2ba8ea7596e69cfd880",
+        "issued_at": 1796600000000,
+        "keys_host": "keys.caphub.app",
+        "nonce": "BwcHBwcHBwcHBwcHBwcHBw",
+        "v": 1
+      },
+      "assertion": {"credential_id": "AQIDBA", "authenticator_data": "AAAA", "client_data_json": "e30", "signature": "MEUCIQ", "user_handle": null}
+    }
+  },
+  "box_signature": null
+}

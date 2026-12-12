@@ -1,0 +1,28 @@
+[package]
+name = "caphub-release"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Release tooling for the caphub tool: genesis, release-log entry drafts, threshold signing (software keys or an external signer process for hardware), checks through pb-releaselog, and uploads per FORMATS §24.6."
+
+[dependencies]
+pb-formats = { workspace = true }
+pb-releaselog = { workspace = true }
+aws-lc-rs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+clap = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+# cli-verify's mirror reader, so the local store is read exactly as `caphub verify` reads it.
+caphub-verify = { path = "../caphub-verify", version = "0.1.0" }
+sha3 = { workspace = true }
+zeroize = { workspace = true }
+caphub-s3 = { path = "../caphub-s3", version = "0.1.0" }
+
+[dev-dependencies]
+pb-formats = { workspace = true }
+hex = { workspace = true }

@@ -1,0 +1,46 @@
+[package]
+name = "caphub"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The caphub command-line tool: verify and sign (this crate wires caphub-verify, caphub-release and caphub-watch)."
+
+[[bin]]
+name = "caphub"
+path = "src/main.rs"
+
+[dependencies]
+caphub-verify = { path = "../caphub-verify", version = "0.1.0" }
+caphub-release = { path = "../caphub-release", version = "0.1.0" }
+clap = { workspace = true }
+caphub-watch = { path = "../caphub-watch", version = "0.1.0" }
+caphub-s3 = { path = "../caphub-s3", version = "0.1.0" }
+pb-formats = { workspace = true }
+rcgen = { workspace = true, features = ["x509-parser"] }
+rustls = { workspace = true }
+rustls-pki-types = { workspace = true }
+x509-parser = { workspace = true }
+time = { workspace = true }
+aws-lc-rs = { workspace = true }
+pb-releaselog = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+base64 = { workspace = true }
+flate2 = { workspace = true }
+zeroize = { workspace = true }
+libc = { workspace = true }
+
+[dev-dependencies]
+libc = { workspace = true }
+pb-formats = { workspace = true, features = ["vectors"] }
+serde_json = { workspace = true }
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
+rcgen = { workspace = true }
+rustls = { workspace = true }
+ciborium = { workspace = true }
+hex = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }

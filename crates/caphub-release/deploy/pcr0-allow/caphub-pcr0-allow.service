@@ -1,0 +1,20 @@
+# FORMATS §31.3: pb-ledger's PCR0 allow-list from the verified release log (one run, unprivileged).
+[Unit]
+Description=Refresh pb-ledger's PCR0 allow-list from the release log (FORMATS 31)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=caphub-pcr0
+Group=caphub-pcr0
+EnvironmentFile=/etc/caphub/pcr0-allow.env
+ExecStart=/usr/local/lib/caphub/pcr0-allow-refresh.sh
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Owns the mirror and the list; pb-ledger only reads the list.
+ReadWritePaths=/var/lib/caphub-pcr0

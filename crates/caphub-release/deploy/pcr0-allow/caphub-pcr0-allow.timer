@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh pb-ledger's PCR0 allow-list every minute (FORMATS 31)
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

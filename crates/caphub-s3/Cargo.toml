@@ -1,0 +1,28 @@
+[package]
+name = "caphub-s3"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The release-log bucket as every caphub tool reads and writes it: the shared listing and checksum rules (FORMATS §24, §34, §35) and a small S3 client (SigV4, HTTPS only) producing pb-releaselog StoredEntry values."
+
+[dependencies]
+pb-formats = { workspace = true }
+pb-releaselog = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+zeroize = { workspace = true }
+aws-lc-rs = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+# SigV4 signing only (awslabs, Apache-2.0); no SDK runtime.
+aws-sigv4 = { version = "1", default-features = false, features = ["sign-http", "http1"] }
+aws-credential-types = { version = "1", default-features = false }
+aws-smithy-runtime-api = { version = "1", default-features = false, features = ["client"] }
+# Blocking HTTPS over the workspace's rustls + aws-lc-rs (no ring).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+# ListObjectVersions XML (event reader; no DTD or entity expansion).
+quick-xml = { version = "0.41", default-features = false }

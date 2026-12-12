@@ -1,0 +1,17 @@
+[package]
+name = "caphub-watch"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "PB watcher (`caphub watch`): CloudTrail KMS use against box records, AWS account changes, ledger stream, release-log and live-box checks; alarms and the watcher_off automatic halt. Alarm contract: ALARMS.md."
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+aws-lc-rs = { workspace = true }
+pb-formats = { workspace = true }
+pb-releaselog = { workspace = true }
+time = { workspace = true }
