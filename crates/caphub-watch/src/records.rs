@@ -1,6 +1,6 @@
 //! The box records the KMS matcher needs, as plain data.
 //!
-//! The matcher's view of pb-formats contracts-v0.27 `BoxRecord`s (FORMATS §62): `RecordBody::KmsCall`
+//! The matcher's view of pb-formats contracts-v0.27 `BoxRecord`s: `RecordBody::KmsCall`
 //! (with `client_nonce`) and the order `Sent` decision, plus the envelope fields (`boot_id`, `seq`,
 //! `at`) and the pseudonymous stream they were read from. Built only through [`KmsCallRec::from_record`]
 //! and [`SentRec::from_record`] from the real pb-formats types.
@@ -15,14 +15,14 @@ pub struct KmsCallRec {
     pub stream: String,
     pub boot_id: String,
     pub seq: u64,
-    /// The record's `at`: AWS-trusted time (FORMATS §47), Unix ms.
+    /// The record's `at`: AWS-trusted time, Unix ms.
     pub at_ms: i64,
     /// The operation as CloudTrail names it (`Sign`, `GenerateMac`, `Decrypt`, ...).
     pub op: String,
     pub key_ref: Option<String>,
-    /// Empty when the answer was lost (`MaybeReached`, FORMATS §61.1).
+    /// Empty when the answer was lost (`MaybeReached`).
     pub aws_request_id: String,
-    /// 32 lowercase hex characters (FORMATS §61.1).
+    /// 32 lowercase hex characters.
     pub client_nonce: String,
     pub order_request_id: Option<String>,
     pub statement_hash: Option<String>,
@@ -120,7 +120,7 @@ impl SentRec {
 }
 
 /// What a box KMS key controls. This decides the halt scope (ALARMS.md "HALT scope") and whether a
-/// nonce-only match agrees on the key (FORMATS §61.11).
+/// nonce-only match agrees on the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyClass {
     /// An exchange key, owned by one account (`key_ref`).

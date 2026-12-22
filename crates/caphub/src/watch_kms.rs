@@ -1,20 +1,20 @@
 //! `caphub watch once`, the KMS part: W-KMS-1..6 from the ledger's watcher routes.
 //!
-//! - Ledger access (FORMATS §71.107): each run makes an ephemeral P-256 key in memory and a leaf
+//! - Ledger access: each run makes an ephemeral P-256 key in memory and a leaf
 //!   (CN and DNS SAN `pb-watch-ops[.pb.internal]`, clientAuth, notBefore now−1 min, notAfter
 //!   now+15 min), signed by the ops intermediate through `kms:Sign` (ECDSA_SHA_256); nothing is
 //!   stored or reused. mTLS presents leaf + intermediate; the server is verified against the
 //!   packaged ledger CA under its own name (`--ledger-server-name`), whatever SNI is sent: the
 //!   URL host, or `--ledger-sni` when the ledger is reached through a name that routes by SNI.
-//! - Records (FORMATS §62.3): GET /v1/watch/streams (with `settled_below`) and each stream's
+//! - Records: GET /v1/watch/streams (with `settled_below`) and each stream's
 //!   /records. Every box.record's BoxRecord is checked against record keys pinned from a verified
 //!   attestation of an activated version (here: the live keys host), as `caphub verify stream`
 //!   does; a record that fails is W-LED-9 and dropped; a version with no pin makes the KMS result
 //!   partial (reported), never silently trusted.
 //! - KeyCatalog (pb-watch): Exchange keys from CreateKey records; the passphrase key and the
 //!   shared mode-A rule-book keys from box-config; each activated version's sealing key as the
-//!   caller resolved it from the activation-era CloudTrail (`caphub_watch::sealing`, FORMATS
-//!   §71.119: cross-account DescribeKey is denied by the keys' own policy). Never from an event's
+//!   caller resolved it from the activation-era CloudTrail (`caphub_watch::sealing`
+//!   cross-account DescribeKey is denied by the keys' own policy). Never from an event's
 //!   own encryption context.
 //! - Clocks: `ledger_head_at_ms` = MAX `at` over verified records with arrival < settled_below
 //!   (all readable box streams); `trail_complete_until_ms` from the newest digest-verified log.
@@ -33,7 +33,7 @@ use caphub_watch::trail::TrailEvent;
 use pb_formats::record::{BoxRecord, PinnedRecordKey};
 use pb_releaselog::LogReport;
 
-/// Leaf validity (FORMATS §71.107).
+/// Leaf validity.
 const LEAF_BACKDATE_MS: i64 = 60_000;
 const LEAF_LIFETIME_MS: i64 = 15 * 60_000;
 /// Bounds on what the ledger may make us read.
@@ -75,7 +75,7 @@ pub fn historic_pins(
         .collect()
 }
 
-/// The activation window a record of `pcr0` dated `at` may speak for (FORMATS §69.8/§71.36):
+/// The activation window a record of `pcr0` dated `at` may speak for:
 /// - None: the version has exactly one period and it is still open (never switched off), so its
 ///   records are unbounded, as before historic pins existed;
 /// - Some((from, to)): the version was switched off at some point (closed now, or off and back
@@ -106,7 +106,7 @@ pub fn in_validity(w: Option<(i64, Option<i64>)>, t: i64) -> bool {
     w.is_none_or(|(from, to)| from <= t && to.is_none_or(|u| t < u))
 }
 
-/// FORMATS §71.154 (+ amendment 75e2345): the switch-edge allowances. For each verified KmsCall
+/// (+ amendment 75e2345): the switch-edge allowances. For each verified KmsCall
 /// record of a switched-off version `P` that read_ledger dropped (dated after one of P's periods
 /// closed): the window starts at that close (the off_switch's S3 time) and ends at the EARLIEST of
 /// (a) the first verified record of ANY other version dated from the close on (the successor's
@@ -371,7 +371,7 @@ fn mint_leaf(
     build_leaf(intermediate_pem, signer, now_ms)
 }
 
-/// The leaf of FORMATS §71.107 under `intermediate_pem`, signed by `signer` (KMS in production).
+/// The leaf certificate under `intermediate_pem`, signed by `signer` (KMS in production).
 fn build_leaf<S: rcgen::SigningKey>(
     intermediate_pem: &str,
     signer: S,
@@ -501,7 +501,7 @@ fn get_json(
     serde_json::from_slice(&body).map_err(|_| format!("ledger {path}: not JSON"))
 }
 
-/// One `/v1/watch/streams` page (FORMATS §62.3, pb-ledger watch.go): its rows are appended to
+/// One `/v1/watch/streams` page (pb-ledger watch.go): its rows are appended to
 /// `streams` (refs 64 lowercase hex, strictly increasing across all pages); returns the page's
 /// `settled_below` and, when there is more, the cursor, which must be base64url of this page's
 /// last ref (so a page with a cursor is non-empty and paging always advances).
@@ -634,7 +634,7 @@ fn merge_record(verified: &mut Verified, sref: &str, rec: BoxRecord) -> Option<A
     }
 }
 
-/// A stream_ref as the ledger serves it: 64 lowercase hex (FORMATS §62.3).
+/// A stream_ref as the ledger serves it: 64 lowercase hex.
 fn is_stream_ref(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -647,7 +647,7 @@ struct LedgerRead {
     /// Activated box versions whose records could not be checked (no record-key pin).
     unpinned: BTreeMap<String, usize>,
     /// Verified KmsCall records of a switched-off version dated outside its periods (W-LED-9,
-    /// dropped): the only basis for a FORMATS §71.154 switch-edge allowance.
+    /// dropped): the only basis for a switch-edge allowance.
     dropped_kms: Vec<(String, KmsCallRec)>,
 }
 
@@ -662,7 +662,7 @@ fn read_ledger(
     alarms: &mut Vec<Alarm>,
 ) -> Result<LedgerRead, String> {
     let mut boot_pcrs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    // Streams (FORMATS §62.3): refs are 64 lowercase hex in strictly increasing order; a page
+    // Streams: refs are 64 lowercase hex in strictly increasing order; a page
     // with a next cursor is non-empty and the cursor is base64url of its last ref.
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let mut streams: Vec<(String, u64)> = Vec::new();
@@ -747,7 +747,7 @@ fn read_ledger(
                     ));
                     continue;
                 }
-                // FORMATS §71.36/§69.8 (security reviews): a version that was ever switched off
+                // (security reviews): a version that was ever switched off
                 // (closed now, or off and back on) counts only for records dated inside one of
                 // its activation periods (else W-LED-9, dropped). `at` is box-set, so this alone
                 // bounds nothing: the binding bound is `validity` (the containing period), checked
@@ -763,7 +763,7 @@ fn read_ledger(
                             rec.at
                         ),
                     ));
-                    // Kept aside (never matched as a record): FORMATS §71.154 may still turn its
+                    // Kept aside (never matched as a record): a later change may still turn its
                     // call from a HALT into an Alarm, inside the switch-edge window only.
                     if let Some(c) = KmsCallRec::from_record(sref, &rec) {
                         if !dropped_kms
@@ -790,7 +790,7 @@ fn read_ledger(
             }
         }
     }
-    // Per boot, the box's own seqs leave no gap (FORMATS §16).
+    // Per boot, the box's own seqs leave no gap.
     let mut by_boot: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
     for (boot, seq) in verified.keys() {
         by_boot.entry(boot.as_str()).or_default().push(*seq);
@@ -954,7 +954,7 @@ fn run_inner(
     }
 
     // Historic record keys (watch-config `record_signers`): the ledger's own pins of earlier boots
-    // (FORMATS §71.36), so records of switched-off versions still in the window can be checked.
+    // so records of switched-off versions still in the window can be checked.
     // Each is re-verified like the live pin (Nitro chain at its own timestamp, user_data binding,
     // activated PCR0); the relay is untrusted, and a signer that fails refuses the run.
     let historic = historic_pins(record_signers, &roots, log)?;
@@ -1043,7 +1043,7 @@ fn run_inner(
         }
     }
     let account = str_of(&["aws", "account_id"])?;
-    // Sealing keys as resolved from the activation-era CloudTrail (FORMATS §71.119); a version
+    // Sealing keys as resolved from the activation-era CloudTrail; a version
     // left unresolved is reported by the caller and its Decrypts take the unknown-key path.
     catalog
         .keys
@@ -1105,7 +1105,7 @@ mod tests {
         (p.self_signed(&k).unwrap().pem(), k)
     }
 
-    /// FORMATS §71.107: CN and DNS SAN pb-watch-ops, clientAuth only, not a CA, notBefore now−1 min,
+    /// CN and DNS SAN pb-watch-ops, clientAuth only, not a CA, notBefore now−1 min,
     /// notAfter now+15 min, signed by the intermediate; a fresh key every run.
     #[test]
     fn leaf_is_short_lived_client_only_and_freshly_keyed() {
@@ -1791,7 +1791,7 @@ mod ledger_tests {
         assert!(matches!(cat.class(ARN), Some(KeyClass::Passphrase)));
     }
 
-    /// FORMATS §71.154 (+ amendment 75e2345): a call by the switched-off box, attributed by request
+    /// (+ amendment 75e2345): a call by the switched-off box, attributed by request
     /// id to its dropped record, between its off_switch and the earlier of the successor's first
     /// verified record and the narrowing PutKeyPolicy, is an Alarm, not a HALT. Anything else HALTs.
     #[test]

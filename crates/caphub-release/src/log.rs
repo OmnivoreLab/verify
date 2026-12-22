@@ -1,5 +1,5 @@
 //! The writer's view of the release log, read exactly as every reader reads it: key by key through
-//! pb-releaselog's `LogVerifier` (FORMATS §24). Every candidate entry is dry-run through the same
+//! pb-releaselog's `LogVerifier`. Every candidate entry is dry-run through the same
 //! verifier before it is uploaded, so the threshold and kind rules are the readers' own.
 
 use pb_formats::releaselog::{EntryBody, KeySetMember, LogEntry};
@@ -62,7 +62,7 @@ impl LogView {
     }
 
     /// Read on from where this view ended (the key that was free last time), never from key 1
-    /// again (§69.5): after a 412 the colliding key and everything after it are read, nothing before.
+    /// again: after a 412 the colliding key and everything after it are read, nothing before.
     pub fn read_on(&mut self, store: &impl ObjectStore) -> Result<(), LogError> {
         // The end-of-log key read last time is read again (it may hold an object now). Its alarms
         // are set aside: pb-releaselog raises a delete-marker alarm once per key and count, so they
@@ -73,7 +73,7 @@ impl LogView {
             self.held = Some((self.next_key.clone(), old));
         }
         self.end_alarms = 0;
-        // No key cap (§69.5): nothing anyone writes may block publishing. Every pass reads a new key.
+        // No key cap: nothing anyone writes may block publishing. Every pass reads a new key.
         loop {
             let key = self.verifier.next_key();
             let se = store.entry(&key)?;
@@ -112,7 +112,7 @@ impl LogView {
     }
 
     /// The whole-log report (pb-releaselog `verify_log`) over exactly the objects this view read:
-    /// what the verify side judges, for checks that must match it (FORMATS §71.95).
+    /// what the verify side judges, for checks that must match it.
     pub fn report(&self) -> Result<pb_releaselog::LogReport, LogError> {
         pb_releaselog::verify_log(&self.stored, &self.trust_root).map_err(|e| match e {
             pb_releaselog::ReplayError::Paused(p) => LogError::Paused(p),
@@ -168,13 +168,13 @@ impl LogView {
     }
 
     /// The S3 key the next upload goes to (the first key with no versions; a marker-only key is
-    /// free, §35.1).
+    /// free).
     pub fn next_key(&self) -> &str {
         &self.next_key
     }
 
     /// The valid entry with the same signing bytes as `entry` (the same content, whoever signed it),
-    /// as (seq, key, stored hash). Readers compare content the same way (§34.2).
+    /// as (seq, key, stored hash). Readers compare content the same way.
     pub fn landed(&self, entry: &LogEntry) -> Option<(u64, &str, &Hash32)> {
         let want = signing_hash(entry)?;
         self.valid
@@ -185,7 +185,7 @@ impl LogView {
     }
 
     /// Whether the bucket held any object before the end of the log: an object at an entry key
-    /// before the first key with no versions (§24.1; a marker-only key counts as free, §35.1).
+    /// before the first key with no versions (a marker-only key counts as free).
     /// Objects at stray names or beyond the end are not counted.
     pub fn has_objects(&self) -> bool {
         self.any_object

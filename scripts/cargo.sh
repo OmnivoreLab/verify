@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Run cargo inside a pinned Rust container (the server has no C linker; builds run in Docker by policy).
 # Usage: scripts/cargo.sh <cargo args...>   e.g. scripts/cargo.sh test -p caphub-verify
-# Docker talks to the HOST daemon, so mounts use host paths (/workspace = $HOST_ROOT on the host).
-# Adapted from signing-box/scripts/cargo.sh: also mounts /workspace/signing-box read-only at the same
-# path and has git rewrite the GitHub URL of signing-box to it, so
+# Docker talks to the HOST daemon, so mounts use host paths (PB_WORKSPACE = $HOST_ROOT on the host).
+# PB_WORKSPACE is the folder holding this repository and a signing-box checkout (default: this repository's parent).
+# Adapted from signing-box/scripts/cargo.sh: also mounts that signing-box checkout read-only and has git rewrite
+# the GitHub URL of signing-box to it, so
 # pb-formats (Cargo.toml) builds here without GitHub credentials while Cargo.lock keeps the real GitHub URL for CI.
 set -euo pipefail
 # PB_CARGO_DIRECT=1: run cargo directly, for callers that already run inside the pinned rust container (the CI
@@ -27,18 +28,19 @@ fi
 # in docker mode, so a bad name never reaches docker.
 SESSION_LABEL="${PB_SESSION:-cargo}"
 [[ "$SESSION_LABEL" =~ ^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$ ]] || { echo "cargo.sh: PB_SESSION must match ^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$" >&2; exit 2; }
-# Host path of /workspace: PB_HOST_ROOT, else read from this container's own mounts (no machine-specific default).
-HOST_ROOT="${PB_HOST_ROOT:-$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)}"
-if [ -z "$HOST_ROOT" ]; then echo "cargo.sh: set PB_HOST_ROOT to the host path of /workspace" >&2; exit 2; fi
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-to_host() { case "$1" in /workspace/*) echo "$HOST_ROOT${1#/workspace}";; *) echo "$1";; esac; }
+WS="$(cd "${PB_WORKSPACE:-$REPO/..}" && pwd)"
+# Host path of PB_WORKSPACE: PB_HOST_ROOT, else read from this container's own mounts, else the same path (no container).
+HOST_ROOT="${PB_HOST_ROOT:-$(docker inspect "$(hostname)" --format "{{range .Mounts}}{{if eq .Destination \"$WS\"}}{{.Source}}{{end}}{{end}}" 2>/dev/null || true)}"
+HOST_ROOT="${HOST_ROOT:-$WS}"
+to_host() { case "$1" in "$WS"/*) echo "$HOST_ROOT${1#"$WS"}";; *) echo "$1";; esac; }
 IMAGE="${PB_RUST_IMAGE:-rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55}"
-# One target dir per checkout (key = its path under /workspace). A shared target dir is unsafe: workspace
+# One target dir per checkout (key = its path under PB_WORKSPACE). A shared target dir is unsafe: workspace
 # crates hash the same in every worktree, so cargo reused other worktrees' builds by mtime (stale
 # pb-formats; contracts-v0 test binaries run on v0.2 sources) and concurrent builds clobbered rlibs.
-KEY="$(echo "${REPO#/workspace/}" | tr '/' '_')"
-TARGET="${PB_TARGET_DIR:-/workspace/pb-target/verify/$KEY}"
-mkdir -p "$TARGET" /workspace/pb-target/cargo-home /workspace/pb-target/ci-tools/bin
+KEY="$(echo "${REPO#"$WS"/}" | tr '/' '_')"
+TARGET="${PB_TARGET_DIR:-$WS/pb-target/verify/$KEY}"
+mkdir -p "$TARGET" "$WS/pb-target/cargo-home" "$WS/pb-target/ci-tools/bin"
 # Optional, for tests against the shared local stack (deliberately not a free-form docker passthrough):
 #   PB_DOCKER_NETWORK  a pb-* Docker network to join, e.g. pb-local
 #   PB_DOCKER_ENV      space-separated variable NAMES passed through with their current values (-e NAME),
@@ -53,11 +55,11 @@ for name in ${PB_DOCKER_ENV:-}; do
   EXTRA+=(-e "$name")
 done
 exec docker run --rm --label "pb.session=$SESSION_LABEL" --user "$(id -u):$(id -g)" ${EXTRA[@]+"${EXTRA[@]}"} \
-  -v "$(to_host "$REPO")":/src -v "$(to_host "$TARGET")":/target -v "$(to_host /workspace/pb-target/cargo-home)":/cargo-home \
-  -v "$(to_host /workspace/signing-box)":/workspace/signing-box:ro \
-  -v "$(to_host /workspace/pb-target/ci-tools/bin)":/opt/ci-tools/bin:ro -e PATH=/opt/ci-tools/bin:/cargo-home/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  -v "$(to_host "$REPO")":/src -v "$(to_host "$TARGET")":/target -v "$(to_host "$WS/pb-target/cargo-home")":/cargo-home \
+  -v "$(to_host "$WS/signing-box")":/deps/signing-box:ro \
+  -v "$(to_host "$WS/pb-target/ci-tools/bin")":/opt/ci-tools/bin:ro -e PATH=/opt/ci-tools/bin:/cargo-home/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   -e CARGO_TARGET_DIR=/target -e CARGO_HOME=/cargo-home -e HOME=/tmp \
   -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=line-tables-only -e CARGO_PROFILE_TEST_DEBUG=line-tables-only \
   -e CARGO_NET_GIT_FETCH_WITH_CLI=true -e GIT_CONFIG_COUNT=1 \
-  -e GIT_CONFIG_KEY_0=url.file:///workspace/signing-box.insteadOf -e GIT_CONFIG_VALUE_0=https://github.com/OmnivoreLab/signing-box \
+  -e GIT_CONFIG_KEY_0=url.file:///deps/signing-box.insteadOf -e GIT_CONFIG_VALUE_0=https://github.com/OmnivoreLab/signing-box \
   -w /src "$IMAGE" cargo "$@"

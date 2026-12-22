@@ -24,7 +24,7 @@
     ],
     "paused_at": null
   },
-  "format": "FORMATS §24 (contracts-v0.10)",
+  "format": "release-log scenarios (contracts-v0.10)",
   "name": "key_set_manager_change",
   "objects": [
     {

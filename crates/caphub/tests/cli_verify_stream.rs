@@ -1,7 +1,7 @@
-//! `caphub verify stream --dir` end to end (FORMATS §49): an honest download verifies with exit 3
+//! `caphub verify stream --dir` end to end: an honest download verifies with exit 3
 //! here, because the only root key available to a test is `--root-key-pin-file` (always
 //! a gap); exit 4 (only chain-dependent checks left) needs a root key built into the release, and
-//! this build has none (`--env` exits 2). The on-chain anchor is never read (§49.10): no exit 0.
+//! this build has none (`--env` exits 2). The on-chain anchor is never read: no exit 0.
 //! Faults exit 1; an unusable download or invocation exits 2.
 
 mod common;
@@ -31,7 +31,7 @@ fn ev(ty: &str, payload: Value) -> Value {
            "actor": {"kind": "service", "key_id": "ledger"}, "source": "executed", "refs": {}, "payload": payload})
 }
 
-/// The box.record event pb-ledger writes for `record` in STREAM (FORMATS §49.5 b, c): payload
+/// The box.record event pb-ledger writes for `record` in STREAM (b, c): payload
 /// exactly {record, record_hash = hex SHA-256 of the canonical record}, occurred_at = record.at,
 /// event_id = the keyed box event id, actor = {kind: service, key_id: record.record_key_id}.
 fn box_ev(record: &Value) -> Value {
@@ -188,7 +188,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 /// Runs `caphub verify stream` on `d` with `args` after `--dir <d>`. No invocation may exit 0
-/// while the on-chain anchor is not read (§49.10), so every run here asserts it.
+/// while the on-chain anchor is not read, so every run here asserts it.
 fn run_args(d: &Path, args: &[&str]) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_caphub"));
     c.args(["verify", "stream", "--dir"]).arg(d).args(args);
@@ -239,7 +239,7 @@ fn spec_formats_49_cli_honest_download_verifies_but_never_claims_the_chain() {
     assert!(out.contains(&summary(3, 3, 1)), "{out}");
     assert!(!out.contains("anchored in"), "{out}");
     assert!(
-        out.contains("NOT CHECKED (needs the chain): on-chain anchor (§49.7)"),
+        out.contains("NOT CHECKED (needs the chain): on-chain anchor"),
         "{out}"
     );
     assert!(
@@ -452,7 +452,7 @@ fn spec_formats_49_cli_profile_flag_and_unusable_inputs() {
     let d = tmp("profile");
     let key = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
     write_download(&d, &key);
-    // A §49 download checked with the legacy formulas is refused (the flag really switches).
+    // A current-profile download checked with the legacy formulas is refused (the flag really switches).
     let pin = d.join("pin.json");
     let (code, out) = run_args(
         &d,
@@ -584,7 +584,7 @@ fn spec_formats_49_10_completeness_and_tag_key_gaps_are_named() {
     assert!(!out.contains("NOT CHECKED: completeness"), "{out}");
     assert!(!out.contains("tag key not anchored"), "{out}");
     assert!(!out.contains("box record(s)"), "{out}");
-    assert!(!out.contains("pre-§49 formulas"), "{out}");
+    assert!(!out.contains("older formulas"), "{out}");
     std::fs::remove_dir_all(d).unwrap();
     // A root but no leaf set: completeness up to that root is a plain gap naming the epoch, and
     // the tag key's anchoring is unchecked.

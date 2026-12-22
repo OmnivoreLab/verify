@@ -1,7 +1,7 @@
 //! Release-log alarms (ALARMS.md W-REL-1..5), from pb-releaselog.
 //!
 //! pb-releaselog reads the log and turns every object that takes no effect into an alarm with a typed
-//! reason (FORMATS §14.11, §24, §34, §35). The watcher only maps each one to its W-REL id. It reads
+//! reason. The watcher only maps each one to its W-REL id. It reads
 //! alarms per key, from each `push` (`Pushed.alarms`); the report keeps only the most recent ones.
 //! Keys that are not entries, and entries after the end of the log, are alarms too.
 
@@ -12,10 +12,10 @@ use pb_releaselog::{Alarm as LogAlarm, AlarmKind, Invalid, LogReport};
 pub fn rel_id(kind: &AlarmKind) -> AlarmId {
     match kind {
         AlarmKind::Equivocation { .. } => AlarmId::Rel4,
-        // §69.6: a fork signed by one key (a 1-signer kind) is an ordinary alarm, grouped per key.
+        // a fork signed by one key (a 1-signer kind) is an ordinary alarm, grouped per key.
         AlarmKind::SingleSignerFork { .. } => AlarmId::Rel1,
         AlarmKind::DeleteMarkers { .. } | AlarmKind::ExtraVersions { .. } => AlarmId::Rel3,
-        // §71.20: a signed entry refused on content maps by its reason, like an ignored one (the
+        // a signed entry refused on content maps by its reason, like an ignored one (the
         // first occurrence is the signers' act; verify exits 3 for it, 5 for replays).
         AlarmKind::Ignored { reason } | AlarmKind::SignedRefused { reason, .. } => match reason {
             Invalid::TooEarly { .. } => AlarmId::Rel2,
@@ -57,7 +57,7 @@ pub fn from_log_alarm(a: &LogAlarm) -> Alarm {
     Alarm {
         id: rel_id(&a.kind),
         subject: match &a.kind {
-            // §69.6 "grouped per signing key": one subject per key, whatever key it hit.
+            // Grouped per signing key: one subject per key, whatever key it hit.
             AlarmKind::SingleSignerFork { key_id, .. } => {
                 format!("release-log signing key {}", key_id.0)
             }

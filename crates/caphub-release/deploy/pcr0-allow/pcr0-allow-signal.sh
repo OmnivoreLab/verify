@@ -1,5 +1,5 @@
 #!/bin/sh
-# FORMATS §31.3: tell pb-ledger to re-read its PCR0 allow-list when the list changed.
+# tell pb-ledger to re-read its PCR0 allow-list when the list changed.
 #
 # Runs as root (only root may signal pb-ledger), from caphub-pcr0-allow-signal.path (on change)
 # and .timer (retry). It never parses the list: it hashes it and compares with the hash it last

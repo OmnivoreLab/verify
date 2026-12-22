@@ -1,6 +1,6 @@
-//! `caphub verify cert` (SPEC "Watchers: Keys-page certificate"; FORMATS §33.2 as ruled by the
-//! contracts owner): every publicly logged certificate for a keys host must carry an attested box
-//! TLS key. FORMATS §69.7: a certificate is judged by when it was issued: legitimate if its SPKI
+//! `caphub verify cert`: the keys-page certificate check. The rule
+//! is: every publicly logged certificate for a keys host must carry an attested box
+//! TLS key. A certificate is judged by when it was issued: legitimate if its SPKI
 //! was attested for a box version that was activated and not switched off at its issue time
 //! (notBefore, raised to any embedded SCT timestamp). Wildcards covering a keys host issued
 //! before that host went live (the first activation) are reported as historic, but only with a
@@ -37,8 +37,8 @@ pub struct Unexpected {
     pub subject: String,
 }
 
-/// The TLS key a stored attestation binds (FORMATS §10 user_data[0..32]), if the document verifies
-/// at its own timestamp (§25.2) and its PCR0 was activated in the
+/// The TLS key a stored attestation binds (user_data[0..32]), if the document verifies
+/// at its own timestamp and its PCR0 was activated in the
 /// verified release log; returned with that PCR0.
 pub fn attested_tls_spki(
     resp: &AttestationResponse,
@@ -61,7 +61,7 @@ pub fn attested_tls_spki(
         .ok_or_else(|| AttestRefusal::UserDataLen.to_string())?;
     let pcr0 = hex::encode(d.pcrs[&0]);
     // Ever activated: whether it was active when a certificate was issued is judged per
-    // certificate (§69.7).
+    // certificate.
     if !log.activations.iter().any(|a| a.pcr0 == pcr0) {
         return Err(format!(
             "pcr0 {pcr0} was never activated in the release log"
@@ -70,7 +70,7 @@ pub fn attested_tls_spki(
     Ok((Hash32(hex::encode(&ud[..32])), pcr0))
 }
 
-/// What a certificate scan found (FORMATS §33.2, §69.7).
+/// What a certificate scan found.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Judgement {
     /// Not issued for a box version that was activated and on at its issue time: alarms.
@@ -90,7 +90,7 @@ pub struct Judgement {
 /// precertificate share all three, so both CT entries match; a look-alike issuer, a copied serial
 /// or another key does not.
 ///
-/// With `cert_sha256`, the certificate's full DER must also hash to it (FORMATS §71.19 wording;
+/// With `cert_sha256`, the certificate's full DER must also hash to it (wording;
 /// and the keys-staging host): a later certificate on the same key
 /// never passes, and neither does its precertificate (another DER), which then alarms.
 /// With `only_host`, it is known only when that host is the ONLY host checked: CT results carry no
@@ -115,8 +115,8 @@ fn serial_hex(x: &x509_parser::certificate::X509Certificate<'_>) -> String {
     }
 }
 
-/// FORMATS §69.7: a certificate is legitimate if its SPKI was attested for a box version that was
-/// activated and not switched off at its issue time (visible times, §36). The CA-written issue
+/// a certificate is legitimate if its SPKI was attested for a box version that was
+/// activated and not switched off at its issue time (visible times). The CA-written issue
 /// time (notBefore, raised to any embedded SCT) counts only within a version's still-open period;
 /// a closed period needs a verified log time. `attested` maps each attested TLS SPKI to the
 /// PCR0(s) it was attested for.
@@ -194,7 +194,7 @@ pub fn judge_certs(
         }
         // A key a now switched-off version attested, proven by its archived attestation
         // (attestations/<pcr0>.json, re-verified): the certificate is ours if issued while that
-        // version was activated and on. FORMATS §71.95: the CA-written time counts only in a still
+        // version was activated and on. The CA-written time counts only in a still
         // OPEN period; a CLOSED period needs a verified SCT time (none until SCTs are checked
         // against pinned CT-log keys) or the reviewed historic-certs list. Else an alarm.
         let ours = spki
@@ -232,7 +232,7 @@ pub fn judge_certs(
 }
 
 /// Whether a certificate names `*.<parent>` (SAN DNS name, or the subject CN) for a keys host's
-/// parent (FORMATS §44.3).
+/// parent.
 fn covers_by_wildcard(x: &x509_parser::certificate::X509Certificate<'_>, hosts: &[String]) -> bool {
     let mut names: Vec<String> = x
         .subject()
@@ -272,7 +272,7 @@ fn latest_sct_ms(x: &x509_parser::certificate::X509Certificate<'_>) -> Option<i6
 }
 
 /// The issue time a CT log vouches for with a verified signature. None until CT-log keys are
-/// pinned and SCT signatures are checked (pending a contract ruling), so nothing is "historic".
+/// pinned and SCT signatures are checked (pending a decision), so nothing is "historic".
 fn verified_log_time_ms(_x: &x509_parser::certificate::X509Certificate<'_>) -> Option<i64> {
     None
 }
@@ -330,7 +330,7 @@ pub fn certs_from_dir(dir: &std::path::Path) -> Result<Vec<LoggedCert>, String> 
 pub const MAX_ARCHIVED_ATTESTATION: u64 = 256 * 1024;
 
 /// An archived attestation (`releaselog::ArchivedAttestation`, release-log bucket
-/// `attestations/<pcr0>.json`, FORMATS §71.95): `document` is the only authority, re-verified,
+/// `attestations/<pcr0>.json`): `document` is the only authority, re-verified,
 /// never trusted for what the file claims. The document must chain to `roots` (the AWS Nitro root
 /// only) at its own timestamp; its PCR0 must equal the file's `pcr0` and `pcr0` (the object key);
 /// `activation_seq` must be an Activation of that pcr0 in the verified log, `log_id` the log's id,

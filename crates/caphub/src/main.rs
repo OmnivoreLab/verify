@@ -32,7 +32,7 @@ enum Cmd {
     /// ledger-fed KMS checks.
     #[command(subcommand)]
     Watch(watch::WatchCmd),
-    /// The exchange-key canary (FORMATS §71.128): make the canary identity key on this machine
+    /// The exchange-key canary: make the canary identity key on this machine
     /// and connect its fixture keys to the staging box, once, over the attested TLS key.
     #[command(subcommand)]
     Canary(canary::CanaryCmd),

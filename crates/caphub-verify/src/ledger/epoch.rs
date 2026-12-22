@@ -1,4 +1,4 @@
-//! Epoch roots and inclusion (FORMATS §49.4–49.7, P7). An epoch's facts (root, leaf count, anchor
+//! Epoch roots and inclusion. An epoch's facts (root, leaf count, anchor
 //! hash, leaf-set hash) come from a signed `EpochRoot` checked against the pinned ledger root key,
 //! and are cross-checked against the anchor contract's stored values when a chain reader is
 //! available. Never from the ledger's read API.
@@ -38,7 +38,7 @@ pub enum RootError {
     PinFirstEpoch,
     #[error("the pin's from_epoch values must strictly increase")]
     PinOrder,
-    #[error("the pin repeats a root key (FORMATS §71.54)")]
+    #[error("the pin repeats a root key")]
     PinRepeatedKey,
     #[error("root names key {0}, not the key pinned for its epoch")]
     KeyId(String),
@@ -55,7 +55,7 @@ fn h32(h: &Hash32) -> Option<H> {
     hex::decode(&h.0).ok()?.try_into().ok()
 }
 
-/// FORMATS §71.49: the pin lists every root key, oldest first; the first starts at epoch 1 and
+/// the pin lists every root key, oldest first; the first starts at epoch 1 and
 /// `from_epoch` strictly increases; each key is a raw ML-DSA-65 key matching its `root_key_id`.
 /// Checked when the pin is loaded, and again by [`verify_epoch_root`].
 pub fn check_pin(pin: &LedgerRootKeyPin) -> Result<(), RootError> {
@@ -73,7 +73,7 @@ pub fn check_pin(pin: &LedgerRootKeyPin) -> Result<(), RootError> {
     {
         return Err(RootError::PinOrder);
     }
-    // §71.54: no key comes back after a rotation (by id or by key bytes).
+    // no key comes back after a rotation (by id or by key bytes).
     let mut ids = std::collections::BTreeSet::new();
     let mut pks = std::collections::BTreeSet::new();
     if !pin
@@ -92,7 +92,7 @@ pub fn check_pin(pin: &LedgerRootKeyPin) -> Result<(), RootError> {
     Ok(())
 }
 
-/// FORMATS §49.6, §71.49: `sig` = ML-DSA-65 (pure, empty context) over `ROOT_SIGNING_PREFIX ‖
+/// `sig` = ML-DSA-65 (pure, empty context) over `ROOT_SIGNING_PREFIX ‖
 /// canonical(statement)` by the key pinned in `signing-box/release/ledger-root-key.<env>.json` for
 /// the root's epoch: the one with the largest `from_epoch` ≤ epoch (epochs between entries belong
 /// to the earlier key).
@@ -211,7 +211,7 @@ pub fn check_anchor_chain(epochs: &[EpochFacts]) -> Result<(), InclusionError> {
     Ok(())
 }
 
-/// Parses a signed root file (FORMATS §49.6) strictly: exactly the `EpochRoot` fields (unknown or
+/// Parses a signed root file strictly: exactly the `EpochRoot` fields (unknown or
 /// duplicate keys refused by the contract type), hashes as 64 lowercase hex without `0x`, epoch
 /// and closed_at within I-JSON's safe integers, a
 /// power-of-two leaf count, and `sig` as unpadded base64url of an ML-DSA-65 signature (3309 bytes).
@@ -234,7 +234,7 @@ pub fn parse_epoch_root(b: &[u8]) -> Result<EpochRoot, String> {
     if s.epoch == 0 || !s.leaf_count.is_power_of_two() {
         return Err("epoch 0 or leaf_count not a power of two".into());
     }
-    // I-JSON integers (§49.1): epoch 1..=2^53−1, closed_at 0..=2^53−1 (UnixMillis is i64, so a
+    // I-JSON integers: epoch 1..=2^53−1, closed_at 0..=2^53−1 (UnixMillis is i64, so a
     // negative or huge value would otherwise reach the signature check).
     const MAX_SAFE: u64 = (1 << 53) - 1;
     if s.epoch > MAX_SAFE || !(0..=MAX_SAFE as i64).contains(&s.closed_at) {

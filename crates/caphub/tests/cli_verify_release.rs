@@ -1,6 +1,6 @@
 //! End-to-end: `caphub verify release` over a signed mirror on disk. Exit codes: 0 verified,
-//! 1 refused (stop), 2 could not run, 3 chain OK with alarms. Rules: SPEC "Release flow"; FORMATS §7,
-//! §13.1, §13.11.
+//! 1 refused (stop), 2 could not run, 3 chain OK with alarms. The release flow.
+//!
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -240,7 +240,7 @@ fn spec_formats_69_10_cli_unsigned_wrong_prev_is_a_no_op_alarm_exits_5() {
         ],
     );
     let (code, out) = verify(&d, &root);
-    // Changing prev_hash breaks the signatures: not a signed fork, so an ignored object (§18.1).
+    // Changing prev_hash breaks the signatures: not a signed fork, so an ignored object.
     assert_eq!(code, 5, "{out}");
     assert!(
         out.contains("ALARM: key 2 ignored: prev_hash is not the hash of the last valid entry"),
@@ -282,7 +282,7 @@ fn spec_release_flow_cli_unwired_checks_and_usage_errors_never_exit_0() {
 #[test]
 fn spec_formats_69_3_cli_odd_index_keys_are_ignored_not_fatal() {
     // Only entries/<12 digits>.json keys are read; any other name (a path trick, a stray upload)
-    // is ignored, never parsed and never a reason to stop (FORMATS §69.3).
+    // is ignored, never parsed and never a reason to stop.
     let (d, root) = mirror("odd-key");
     let mut rows: Vec<serde_json::Value> =
         serde_json::from_slice(&std::fs::read(d.join("index.json")).unwrap()).unwrap();
@@ -311,7 +311,7 @@ fn spec_formats_69_10_cli_entry_without_checksum_is_a_no_op_alarm_exits_5() {
     let two = "entries/000000000002.json";
     for row2 in [
         serde_json::json!({"key": two, "stored_at": 1}),
-        // A correct checksum without checksum_type FULL_OBJECT does not count (§69.4).
+        // A correct checksum without checksum_type FULL_OBJECT does not count.
         serde_json::json!({"key": two, "stored_at": 1, "checksum_sha256": sum(two)}),
         serde_json::json!({"key": two, "stored_at": 1, "checksum_sha256": sum(two), "checksum_type": "full_object"}),
         serde_json::json!({"key": two, "stored_at": 1, "checksum_sha256": format!("{}-2", sum(two))}),

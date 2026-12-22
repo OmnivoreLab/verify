@@ -3,9 +3,9 @@
 //!
 //! Exit codes: 0 = verified, 1 = refused (the check failed: stop), 2 = could not run the check,
 //! 3 = verified but with a real alarm or a gap (release log: a signed fork or equivocation, delete
-//! markers, extra versions, an allow-list that would go back; FORMATS §18, §69), 4 = `verify
+//! markers, extra versions, an allow-list that would go back), 4 = `verify
 //! stream` only: everything checkable without the chain verified, 5 = `verify release` only: the
-//! chain is valid and every alarm is a no-op object any uploader could write (FORMATS §69.10).
+//! chain is valid and every alarm is a no-op object any uploader could write.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,13 +25,13 @@ pub const EXIT_ALARMS: u8 = 3;
 /// (and what only it can establish) was not. Never a pass, but distinct from a real gap (3).
 pub const EXIT_CHAIN_UNCHECKED: u8 = 4;
 /// `verify release` only: the chain is valid and every alarm is a no-op object an uploader could
-/// write within the bucket policy (FORMATS §69.10); distinct from a real problem (3).
+/// write within the bucket policy; distinct from a real problem (3).
 pub const EXIT_NOOP_ALARMS: u8 = 5;
 
 #[derive(Debug, Subcommand)]
 pub enum VerifyCmd {
     /// Check the public release log: unbroken numbering and hash chain, signatures and thresholds.
-    /// Exit 0 clean, 5 only no-op alarms (junk objects), 3 a real alarm (FORMATS §69.10).
+    /// Exit 0 clean, 5 only no-op alarms (junk objects), 3 a real alarm.
     Release {
         /// Local mirror of the release-log bucket (index.json + entries/).
         #[arg(long)]
@@ -42,13 +42,13 @@ pub enum VerifyCmd {
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
-        /// Also write pb-ledger's PCR0 allow-list (FORMATS §31) here as canonical JSON, atomically.
+        /// Also write pb-ledger's PCR0 allow-list here as canonical JSON, atomically.
         /// If the log cannot be verified, the existing file is left untouched.
         #[arg(long)]
         pcr0_allow_out: Option<PathBuf>,
     },
     /// Compare a reproducible build's manifest (ci-repro's build-<log>.json) with a release entry of
-    /// the verified release log on all FORMATS §46.5 fields. Builds nothing itself.
+    /// the verified release log on every field it records. Builds nothing itself.
     Rebuild {
         /// Local mirror of the release-log bucket.
         #[arg(long)]
@@ -88,7 +88,7 @@ pub enum VerifyCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Check the box's signature on a stored identity, key or rule-book file (FORMATS §29), with
+    /// Check the box's signature on a stored identity, key or rule-book file, with
     /// record keys pinned only from stored attestations of activated box versions.
     File {
         #[arg(long, value_enum)]
@@ -105,7 +105,7 @@ pub enum VerifyCmd {
         /// Pinned hash (64 hex) of release-log entry 1.
         #[arg(long)]
         trust_root: String,
-        /// The file's S3 LastModified, Unix ms (FORMATS §34.3: it must precede the signing box
+        /// The file's S3 LastModified, Unix ms (it must precede the signing box
         /// version's off switch).
         #[arg(long)]
         stored_at: i64,
@@ -139,7 +139,7 @@ pub enum VerifyCmd {
         #[arg(long, default_value_t = 30)]
         timeout_secs: u64,
     },
-    /// Verify a downloaded ledger stream (FORMATS §49): record chain, tag-key commitments, box
+    /// Verify a downloaded ledger stream: record chain, tag-key commitments, box
     /// records (envelope; signature and PCR0 with --attestation), epoch roots signed by the
     /// built-in ledger root key, inclusion in each epoch's leaf set, the anchor-hash chain.
     /// Never exits 0 until the on-chain anchor is read: exit 4 = everything checkable offline
@@ -154,7 +154,7 @@ pub enum VerifyCmd {
         /// The stream you expect (e.g. tenant:<64 hex>); a download of any other stream is refused.
         #[arg(long)]
         stream: String,
-        /// Which built-in ledger root key to trust (FORMATS §49.6).
+        /// Which built-in ledger root key to trust.
         #[arg(long, value_enum)]
         env: Option<crate::ledger::pins::LedgerEnv>,
         /// Read the ledger root-key pin from this file instead of the built-in one;
@@ -162,7 +162,7 @@ pub enum VerifyCmd {
         #[arg(long)]
         root_key_pin_file: Option<PathBuf>,
         /// Stored AttestationResponse(s) to pin box record keys from (repeatable), for the box
-        /// signature and PCR0 of box records (§49.5 d); needs --mirror and --trust-root.
+        /// signature and PCR0 of box records (d); needs --mirror and --trust-root.
         #[arg(long = "attestation", requires_all = ["mirror", "trust_root"])]
         attestations: Vec<PathBuf>,
         /// Local mirror of the release-log bucket (activated box versions).
@@ -171,7 +171,7 @@ pub enum VerifyCmd {
         /// Pinned hash (64 hex) of release-log entry 1.
         #[arg(long)]
         trust_root: Option<String>,
-        /// Verify with pb-ledger's pre-§49 formulas and this leaf domain (migration only).
+        /// Verify with pb-ledger's older formulas and this leaf domain (migration only).
         #[arg(long)]
         legacy_leaf_domain: Option<String>,
     },
@@ -504,7 +504,7 @@ pub fn load_log(mirror: &Path, trust_root: &str) -> Result<LogReport, ExitCode> 
     })
 }
 
-/// How serious a release log's alarms are (FORMATS §69.10).
+/// How serious a release log's alarms are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum AlarmLevel {
     None,
@@ -561,7 +561,7 @@ fn print_alarms(rep: &LogReport) -> AlarmLevel {
         }
     }
     let any = rep.alarms_total > 0 || !rep.stray_keys.is_empty() || !rep.beyond_end.is_empty();
-    // §71.20/§71.22: a signed entry refused on content is the signers' own act the first time its
+    // a signed entry refused on content is the signers' own act the first time its
     // signing input is seen (real, counted even if evicted); later copies are replays (no-op).
     let real = rep.equivocations_total > 0
         || !rep.single_signer_forks.is_empty()
@@ -581,7 +581,7 @@ fn print_alarms(rep: &LogReport) -> AlarmLevel {
 }
 
 /// Writes `bytes` to `path` atomically: a temp file in the same directory, flushed to disk, then
-/// renamed over the target (FORMATS §31.3: readers see the old list or the new one, never a mix).
+/// renamed over the target (readers see the old list or the new one, never a mix).
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -629,7 +629,7 @@ fn release(mirror: &Path, trust_root: &str, json: bool, pcr0_allow_out: Option<&
     };
     if let Some(out) = pcr0_allow_out {
         let list = rep.pcr0_allow_list();
-        // Never a panic: canonical_bytes refuses integers beyond ±(2^53−1) (FORMATS §1, v0.27).
+        // Never a panic: canonical_bytes refuses integers beyond ±(2^53−1).
         let bytes = match pb_formats::canonical::canonical_bytes(&list) {
             Ok(b) => b,
             Err(e) => {
@@ -637,7 +637,7 @@ fn release(mirror: &Path, trust_root: &str, json: bool, pcr0_allow_out: Option<&
                 return ExitCode::from(EXIT_ERROR);
             }
         };
-        // §69.2: never go backwards. An existing list of the same log at a higher log_seq means
+        // never go backwards. An existing list of the same log at a higher log_seq means
         // this mirror is behind (or rolled back): alarm, leave the file as it is.
         // Read only a regular file (not through a symlink), at most 1 MiB.
         let existing: Option<pb_formats::releaselog::Pcr0AllowList> =
@@ -664,7 +664,7 @@ fn release(mirror: &Path, trust_root: &str, json: bool, pcr0_allow_out: Option<&
         match existing {
             Some(old) if old.log_id == list.log_id && old.log_seq > list.log_seq => {
                 eprintln!(
-                    "ALARM: the pcr0 allow-list would go back from log seq {} to {}; {} left unchanged (FORMATS §69.2)",
+                    "ALARM: the pcr0 allow-list would go back from log seq {} to {}; {} left unchanged",
                     old.log_seq,
                     list.log_seq,
                     clean(out.display())
@@ -711,7 +711,7 @@ fn release(mirror: &Path, trust_root: &str, json: bool, pcr0_allow_out: Option<&
             );
         }
     }
-    // §69.10: 0 clean; 5 only no-op alarms (junk an uploader could write); 3 a real problem.
+    // 0 clean; 5 only no-op alarms (junk an uploader could write); 3 a real problem.
     match (print_alarms(&rep), went_back) {
         (_, true) | (AlarmLevel::Real, _) => ExitCode::from(EXIT_ALARMS),
         (AlarmLevel::NoOpOnly, false) => ExitCode::from(EXIT_NOOP_ALARMS),
@@ -727,7 +727,7 @@ fn pcrs_from_hex(p: &pb_formats::releaselog::Pcrs) -> Option<[[u8; PCR_LEN]; 3]>
     Some(out)
 }
 
-/// A live box whose attestation verified against the release log (§31): the activated version it
+/// A live box whose attestation verified against the release log: the activated version it
 /// runs and what the attestation pins (TLS key, record key).
 pub struct LiveBox {
     pub response: pb_formats::attestation::AttestationResponse,
@@ -776,7 +776,7 @@ pub fn attest_live(
         Duration::from_secs(timeout_secs),
     )
     .map_err(|e| {
-        // An unreachable or non-quantum-safe box is a failed check, not a pass (SPEC Watchers).
+        // An unreachable or non-quantum-safe box is a failed check, not a pass.
         eprintln!("REFUSED: live box: {}", clean(&e));
         ExitCode::from(EXIT_REFUSED)
     })?;
@@ -786,7 +786,7 @@ pub fn attest_live(
         .unwrap_or(0);
     let roots = vec![root];
     // Which version is the box running? Read PCR0 from the (fully verified) document, then require
-    // it on the allow-list (§31: activated and not switched off) and compare PCR0-2 with that
+    // it on the allow-list (activated and not switched off) and compare PCR0-2 with that
     // version's activation. A rolled-back box running an earlier, still-allowed version passes; a
     // switched-off version is refused.
     let doc_pcr0 = fetched
@@ -1025,7 +1025,7 @@ fn verify_cert(
             return ExitCode::from(EXIT_ERROR);
         }
     };
-    // Attested TLS SPKI -> the PCR0(s) it was attested for (§69.7 judges per certificate time).
+    // Attested TLS SPKI -> the PCR0(s) it was attested for (judges per certificate time).
     let mut attested: std::collections::BTreeMap<Hash32, BTreeSet<String>> = Default::default();
     for a in attestations {
         let resp = match std::fs::read(a)
@@ -1114,7 +1114,7 @@ fn verify_cert(
         attested.len(),
         archived.len()
     );
-    // §69.7: wildcards issued before the keys host went live are history, reported once.
+    // wildcards issued before the keys host went live are history, reported once.
     for u in &j.historic {
         eprintln!(
             "historic: wildcard issued before the keys host went live: {} (subject {})",
@@ -1161,13 +1161,13 @@ fn verify_stream_cmd(o: &StreamOpts) -> ExitCode {
         },
         None => Profile::V49,
     };
-    // §49.6: the ledger root key is built into the release; a pin file is reported as a gap.
+    // the ledger root key is built into the release; a pin file is reported as a gap.
     let pin_bytes: Vec<u8> = match (o.env, &o.root_key_pin_file) {
         (Some(env), None) => match crate::ledger::pins::built_in(env) {
             Some(j) => j.as_bytes().to_vec(),
             None => {
                 eprintln!(
-                    "this caphub was built without a ledger root key for {} (FORMATS §49.6); nothing was verified",
+                    "this caphub was built without a ledger root key for {}; nothing was verified",
                     env.name()
                 );
                 return ExitCode::from(EXIT_ERROR);
@@ -1237,7 +1237,7 @@ fn verify_stream_cmd(o: &StreamOpts) -> ExitCode {
         }
     };
     if legacy_leaf_domain.is_some() {
-        gaps.push("FORMATS §49 formulas: verified with pb-ledger's pre-§49 formulas (--legacy-leaf-domain)".into());
+        gaps.push("current ledger formulas not used: verified with pb-ledger's older formulas (--legacy-leaf-domain)".into());
     }
     let pending = recs.iter().filter(|r| r.epoch.is_none()).count();
     if pending > 0 {
@@ -1283,7 +1283,7 @@ fn verify_stream_cmd(o: &StreamOpts) -> ExitCode {
     let mut anchored = 0usize;
     for (n, rs) in &by_epoch {
         match verified.get(n) {
-            // §49.10: never reported as passed.
+            // never reported as passed.
             None => gaps.push(format!(
                 "epoch {n}: root authenticity not available (no signed root)"
             )),
@@ -1390,7 +1390,7 @@ fn verify_stream_cmd(o: &StreamOpts) -> ExitCode {
     if !key_anchored {
         gaps.push("tag key not anchored: record 1 is not in a verified epoch, so the whole stream rests on the served tag key".into());
     }
-    // §49.5 (b), (c) were checked per record by verify_stream; (d) needs pins from verified
+    // (b), (c) were checked per record by verify_stream; (d) needs pins from verified
     // attestations of activated box versions.
     let box_records: Vec<(u64, serde_json::Value)> = d
         .records
@@ -1405,7 +1405,7 @@ fn verify_stream_cmd(o: &StreamOpts) -> ExitCode {
     if !box_records.is_empty() {
         if o.attestations.is_empty() {
             gaps.push(format!(
-                "{} box record(s): box signature and PCR0 pin (§49.5 d); give --attestation, --mirror and --trust-root",
+                "{} box record(s): box signature and PCR0 pin (d); give --attestation, --mirror and --trust-root",
                 box_records.len()
             ));
         } else {
@@ -1468,13 +1468,13 @@ fn verify_stream_cmd(o: &StreamOpts) -> ExitCode {
     } else {
         gaps.push("anchor-hash chain not checked (roots for earlier epochs not downloaded)".into());
     }
-    // §49.7: the on-chain cross-check (LedgerRootAnchor via ≥ 2 RPC providers) is not read here.
+    // the on-chain cross-check (LedgerRootAnchor via ≥ 2 RPC providers) is not read here.
     chain_gaps.push(
-        "on-chain anchor (§49.7): the signed roots are only the word of Caphub's own ledger root \
+        "on-chain anchor: the signed roots are only the word of Caphub's own ledger root \
          key; history rewrites and per-viewer equivocation are not detected until the chain is read"
             .into(),
     );
-    // Never "anchored" before the chain is read (§49.10): the roots are signed, not anchored.
+    // Never "anchored" before the chain is read: the roots are signed, not anchored.
     println!(
         "stream {}: {} record(s) chain-consistent; {} in {} epoch(s) with signed roots verified and \
          inclusion proven; chain anchoring NOT checked",
@@ -1501,7 +1501,7 @@ fn verify_stream_cmd(o: &StreamOpts) -> ExitCode {
     })
 }
 
-/// Record keys pinned from stored attestations (FORMATS §16, §25): each verified against the
+/// Record keys pinned from stored attestations: each verified against the
 /// attestation root and an activated box version of the verified release log. An attestation that
 /// does not pin is reported; what needed it then fails on its own.
 fn record_pins(
@@ -1665,7 +1665,7 @@ mod alarm_level_tests {
         }
     }
 
-    /// FORMATS §71.26 (ruled with §71.20): a valid, signed enrol/revoke that changed nothing is the
+    /// A valid, signed enrol/revoke that changed nothing is the
     /// signers' act, exit 3; junk alone stays exit 5. Guards the no-op list in print_alarms.
     #[test]
     fn enrol_refused_is_real_junk_is_noop() {

@@ -1,7 +1,7 @@
-//! `caphub verify rebuild` (SPEC "Release flow": signers and anyone rebuild and compare
-//! fingerprints; FORMATS §46). A build manifest (`build-<log>.json`, produced by ci-repro's
+//! `caphub verify rebuild` (signers and anyone rebuild and compare
+//! fingerprints). A build manifest (`build-<log>.json`, produced by ci-repro's
 //! reproducible EIF build) must match a `release` entry of the verified release log on all seven
-//! §46.5 fields: image, log, commit, trust_root_sha256, input_fingerprint, docker_image_id, pcrs.
+//! fields: image, log, commit, trust_root_sha256, input_fingerprint, docker_image_id, pcrs.
 //! `tools` is informational. This module never builds anything (ci-repro owns the build).
 
 use std::collections::BTreeMap;
@@ -62,7 +62,7 @@ fn is_hex(s: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// FORMATS §46.5 + §46.4 + §16: one line per field that does not match; empty = the build
+/// one line per field that does not match; empty = the build
 /// reproduces the release. `trust_root` is the 64-hex root the log was verified with: the manifest
 /// carries SHA-256 of the trust-root FILE (`<root>\n`).
 pub fn compare(

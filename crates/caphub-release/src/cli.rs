@@ -97,7 +97,7 @@ pub enum SignCmd {
         #[command(flatten)]
         log: LogArgs,
     },
-    /// Upload a signed draft (FORMATS §24.6). On "re-sign needed" the rebased draft is written to
+    /// Upload a signed draft. On "re-sign needed" the rebased draft is written to
     /// --resign-out and the exit code is 3.
     Publish {
         #[arg(long)]
@@ -107,9 +107,9 @@ pub enum SignCmd {
         #[arg(long)]
         resign_out: PathBuf,
     },
-    /// Archive an activated box version's attestation (FORMATS §71.95) at attestations/<pcr0>.json:
+    /// Archive an activated box version's attestation at attestations/<pcr0>.json:
     /// the exact COSE_Sign1 document (from the box at activation, or pb-ledger's stored box-attest,
-    /// §19.5) is wrapped, checked exactly as `caphub verify` checks it against a fresh read of the
+    /// as stored) is wrapped, checked exactly as `caphub verify` checks it against a fresh read of the
     /// log, and written to --out and/or uploaded create-only (--upload; every upload needs the
     /// user's explicit yes: the files are permanent).
     ArchiveAttestation {
@@ -140,7 +140,7 @@ pub enum SignCmd {
         #[arg(long)]
         upload: bool,
     },
-    /// Write a ledger pin file (FORMATS §49.6–49.8) for a reviewed release.
+    /// Write a ledger pin file for a reviewed release.
     #[command(subcommand)]
     Pin(PinCmd),
 }
@@ -194,7 +194,7 @@ pub struct KeyArgs {
     #[arg(long, conflicts_with = "external")]
     pub key: Option<PathBuf>,
     /// Sign with --key as this member id instead of the id in the key file: for a key the key set
-    /// lists as both an engineer and a manager (FORMATS §18.2). That member must hold this key.
+    /// lists as both an engineer and a manager. That member must hold this key.
     #[arg(long = "as", requires = "key", conflicts_with = "external")]
     pub as_id: Option<String>,
     /// A signer program: reads the signing bytes on stdin, prints a base64url signature.
@@ -214,7 +214,7 @@ pub struct KeyArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DraftKind {
-    /// A release from reproducible-build manifests (FORMATS §46).
+    /// A release from reproducible-build manifests.
     Release {
         #[arg(long)]
         component: String,
@@ -233,11 +233,11 @@ pub enum DraftKind {
         build_record: Option<String>,
         #[arg(long, value_parser = ["prod", "dev"])]
         log_name: String,
-        /// The committed release/box-config.<log>.json at the release commit (§71.18).
+        /// The committed release/box-config.<log>.json at the release commit.
         #[arg(long)]
         box_config: PathBuf,
         /// A build manifest of the last activated release of this component, when there is one:
-        /// the new mode A key list must extend its list (§71.17).
+        /// the new mode A key list must extend its list.
         #[arg(long)]
         previous_manifest: Option<PathBuf>,
     },
@@ -323,7 +323,7 @@ pub enum PinCmd {
         /// band: the pin is written only if the key file matches it.
         #[arg(long)]
         expect_root_key_id: String,
-        /// Rotation (§71.49): the committed pin; the new key is appended from --from-epoch.
+        /// Rotation: the committed pin; the new key is appended from --from-epoch.
         #[arg(long, requires = "from_epoch")]
         previous: Option<PathBuf>,
         #[arg(long, requires = "previous")]
@@ -332,7 +332,7 @@ pub enum PinCmd {
         out: PathBuf,
     },
     /// release/ledger-anchor.<env>.json for the anchor contract (EIP-55 address). With --previous and
-    /// --from-epoch, a rotation: the committed pin plus the new contract from that epoch (§71.25).
+    /// --from-epoch, a rotation: the committed pin plus the new contract from that epoch.
     Anchor {
         #[arg(long, value_parser = ["local", "dev", "staging", "prod"])]
         env: String,
@@ -345,8 +345,8 @@ pub enum PinCmd {
         #[arg(long)]
         out: PathBuf,
     },
-    /// release/box-config.<log>.json from a draft (§71.18): checked and written canonical. With
-    /// --previous (the committed file), the mode A key list must extend it (§71.17).
+    /// release/box-config.<log>.json from a draft: checked and written canonical. With
+    /// --previous (the committed file), the mode A key list must extend it.
     BoxConfig {
         #[arg(long, value_parser = ["prod", "dev"])]
         log: String,
@@ -357,7 +357,7 @@ pub enum PinCmd {
         #[arg(long)]
         out: PathBuf,
     },
-    /// release/historic-certs.<log>.json (§71.19, §71.21): the --previous file's entries plus each
+    /// release/historic-certs.<log>.json: the --previous file's entries plus each
     /// --cert (DER file) and --cert-sha256.
     HistoricCerts {
         #[arg(long, value_parser = ["prod", "dev"])]
@@ -609,7 +609,7 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
             log_name,
             ceremony,
         } => {
-            // §16: `dev` → trust-root.dev.sha256; the staging + production log → trust-root.sha256, made
+            // `dev` → trust-root.dev.sha256; the staging + production log → trust-root.sha256, made
             // only in the managers' ceremony (and landed by a reviewed merge request).
             let want = if log_name == "prod" {
                 "trust-root.sha256"
@@ -673,7 +673,7 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
                         s3: log.s3.clone(),
                     })?;
                     // Bind the draft to the log as read now: a stale or foreign draft would make
-                    // a signed fork (§24.2 equivocation).
+                    // a signed fork (equivocation).
                     if !v.is_next(&e).map_err(err)? {
                         return Err(refused(format!(
                             "this draft (seq {}) is not the next entry of this log: draft it again or rebase it",
@@ -755,7 +755,7 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
                         ),
                     ))
                 }
-                // §69.9: a signed entry refused as too early can still land later if nothing else
+                // a signed entry refused as too early can still land later if nothing else
                 // takes its seq. Signers who abandon it publish a following entry at once.
                 Err(PublishError::Invalid(why)) if why.contains("14 days") => Err(refused(format!(
                     "readers would not apply this entry yet: {why}\nIf you ABANDON this signed entry, publish another entry now (any kind, e.g. `caphub sign draft … watcher-version`), so its seq {} is used and it can never land later. Otherwise keep it private and publish it once it is due.",

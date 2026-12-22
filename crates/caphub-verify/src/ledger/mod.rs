@@ -1,4 +1,4 @@
-//! Proof-ledger verification for `caphub verify stream` (SPEC "Proof Ledger"; FORMATS §49).
+//! Proof-ledger verification for `caphub verify stream`.
 //! Pure functions over downloaded data; no I/O.
 
 pub mod boxevent;

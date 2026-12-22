@@ -1,4 +1,4 @@
-//! Box signatures on stored chain objects (FORMATS §29) and record-key pins (§10, §16, §25.2).
+//! Box signatures on stored chain objects and record-key pins.
 #![allow(dead_code, unused_imports)]
 
 use aws_lc_rs::rand::SystemRandom;
@@ -170,7 +170,7 @@ fn spec_formats_29_unknown_fields_and_other_kinds_are_refused() {
     assert!(matches!(r, Err(BoxFileError::Parse("key", _))));
 }
 
-// ---------- pins: only from a verified attestation (§10, §16, §25.2) ----------
+// ---------- pins: only from a verified attestation ----------
 
 const PCR: [u8; 48] = [0x5a; 48];
 
@@ -303,7 +303,7 @@ fn log(pcr0: &str, off: bool) -> LogReport {
         } else {
             Default::default()
         },
-        // Activated at 0 (§69.8): one period, closed by the off switch when there is one.
+        // Activated at 0: one period, closed by the off switch when there is one.
         box_version_periods: [(pcr0.to_string(), vec![(0, off.then_some(OFF_AT))])]
             .into_iter()
             .collect(),
@@ -364,7 +364,7 @@ fn spec_formats_16_no_pin_when_record_key_does_not_match_the_document() {
     assert!(matches!(r, Err(BoxFileError::Attestation(_))));
 }
 
-// ---------- identity and key files (FORMATS §29.1: all three kinds), §34.3 boundary ----------
+// ---------- identity and key files (all three kinds), off-switch boundary ----------
 
 use caphub_verify::boxfile::{verify_stored_box_file, BoxSigned};
 use pb_formats::identity::IdentityRecordFile;
@@ -459,7 +459,7 @@ fn spec_formats_29_a_file_is_only_valid_as_its_own_kind() {
         verify_box_file::<IdentityRecordFile>(&rb, &pins),
         Err(BoxFileError::Parse("identity", _))
     ));
-    // Unknown fields deep inside a record are refused as well (FORMATS §11).
+    // Unknown fields deep inside a record are refused as well.
     let extra = tamper(&id, "/record/credentials/0", {
         let mut c = serde_json::from_slice::<serde_json::Value>(&id).unwrap()["record"]
             ["credentials"][0]
@@ -492,7 +492,7 @@ fn spec_formats_34_3_off_time_boundary_for_every_file_kind() {
             "key" => verify_stored_box_file::<KeyRecordFile>(bytes, &pins, &off, t).map(|_| ()),
             _ => verify_stored_box_file::<RuleBookFile>(bytes, &pins, &off, t).map(|_| ()),
         };
-        // Inside the activated period [0, OFF_AT) counts (§69.8); at or after the off switch's
+        // Inside the activated period [0, OFF_AT) counts; at or after the off switch's
         // S3 time does not, and neither does anything before the activation.
         assert_eq!(at(OFF_AT - 1), Ok(()), "{kind}");
         assert_eq!(at(0), Ok(()), "{kind}");
@@ -586,7 +586,7 @@ fn spec_formats_29_non_canonical_stored_bytes_are_refused_even_with_a_valid_sign
     }
 }
 
-/// FORMATS §71.140 (contracts-v0.55): a G canary's KeyRecord carries `canary_role` and verifies
+/// (contracts-v0.55): a G canary's KeyRecord carries `canary_role` and verifies
 /// (strict decode); without it the record keeps its old bytes; a lowercase role is refused.
 #[test]
 fn spec_formats_71_140_a_key_record_with_a_canary_role_verifies() {
@@ -606,7 +606,7 @@ fn spec_formats_71_140_a_key_record_with_a_canary_role_verifies() {
     assert!(serde_json::from_value::<KeyRecordFile>(v).is_err());
 }
 
-/// A ledger-kept signer (FORMATS §71.36) from a stored attestation response.
+/// A ledger-kept signer from a stored attestation response.
 fn signer_of(resp: &AttestationResponse, pcr0: &str) -> pb_formats::api::RecordSigner {
     let doc = resp.document.decode().unwrap();
     pb_formats::api::RecordSigner {

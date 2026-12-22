@@ -1,4 +1,4 @@
-//! Live attestation fetch for `caphub verify box` and the watcher (SPEC "Watchers: Live box").
+//! Live attestation fetch for `caphub verify box` and the watcher.
 //!
 //! `GET https://<host>/.well-known/attestation?nonce=<b64u 32 bytes>` over TLS 1.3 with
 //! X25519MLKEM768 only (quantum-safe key exchange; anything else is refused). The server
@@ -20,7 +20,7 @@ use rustls::crypto::{aws_lc_rs, verify_tls13_signature, WebPkiSupportedAlgorithm
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 
-/// Largest response we read (FORMATS: responses are small; this bounds a hostile server).
+/// Largest response we read (responses are small; this bounds a hostile server).
 pub const MAX_RESPONSE_BYTES: usize = 1 << 20;
 
 #[derive(Debug, thiserror::Error)]

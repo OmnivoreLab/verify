@@ -1,4 +1,4 @@
-//! Release pin files for the ledger (FORMATS §49.6–49.8): `release/ledger-root-key.<env>.json`
+//! Release pin files for the ledger: `release/ledger-root-key.<env>.json`
 //! (`LedgerRootKeyPin`) and `release/ledger-anchor.<env>.json` (`LedgerAnchorPin`), written as
 //! canonical JSON. They are built into `caphub verify` releases and change only through a reviewed
 //! release; the tool makes and checks them, a merge request lands them.
@@ -18,7 +18,7 @@ fn bad<T>(m: impl Into<String>) -> Result<T, PinError> {
     Err(PinError::Bad(m.into()))
 }
 
-/// The ledger environments (§49.8) and their chains.
+/// The ledger environments and their chains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Env {
     Local,
@@ -106,7 +106,7 @@ pub fn root_key_pin(
     if !arn_ok {
         return bad("kms_key_arn must be a KMS key ARN (arn:aws:kms:…:key/…)");
     }
-    // §71.49: a fresh pin holds its first key from epoch 1 (rotation appends: [`root_key_rotate`]).
+    // a fresh pin holds its first key from epoch 1 (rotation appends: [`root_key_rotate`]).
     Ok(LedgerRootKeyPin {
         v: FORMAT_VERSION,
         log_id: env.ledger_log_id(),
@@ -119,7 +119,7 @@ pub fn root_key_pin(
     })
 }
 
-/// Checks a committed root-key pin for `env` (§71.49, §71.54): its log, at least one key, the first from epoch 1,
+/// Checks a committed root-key pin for `env`: its log, at least one key, the first from epoch 1,
 /// `from_epoch` strictly increasing, each key a raw ML-DSA-65 key whose `root_key_id` is its SHA-256, no key twice.
 pub fn check_root_key_pin(env: Env, pin: &LedgerRootKeyPin) -> Result<(), PinError> {
     if pin.v != FORMAT_VERSION || pin.log_id != env.ledger_log_id() {
@@ -144,7 +144,7 @@ pub fn check_root_key_pin(env: Env, pin: &LedgerRootKeyPin) -> Result<(), PinErr
             return bad("a root key is not a raw ML-DSA-65 key matching its root_key_id");
         }
         if !seen.insert(k.root_key_id.0.clone()) {
-            return bad("a root key is listed twice (§71.54)");
+            return bad("a root key is listed twice");
         }
         if i > 0 && k.from_epoch <= pin.keys[i - 1].from_epoch {
             return bad("root keys' from_epoch must strictly increase");
@@ -153,7 +153,7 @@ pub fn check_root_key_pin(env: Env, pin: &LedgerRootKeyPin) -> Result<(), PinErr
     Ok(())
 }
 
-/// A rotated root-key pin (§71.49): `previous` plus the new key from `from_epoch`.
+/// A rotated root-key pin: `previous` plus the new key from `from_epoch`.
 pub fn root_key_rotate(
     env: Env,
     previous: &LedgerRootKeyPin,
@@ -211,7 +211,7 @@ fn check_contract(contract: &str) -> Result<(), PinError> {
     Ok(())
 }
 
-/// The first `ledger-anchor.<env>.json`: one deployment from epoch 1 (§71.25).
+/// The first `ledger-anchor.<env>.json`: one deployment from epoch 1.
 pub fn anchor_pin(env: Env, contract: &str) -> Result<LedgerAnchorPin, PinError> {
     check_contract(contract)?;
     Ok(LedgerAnchorPin {
@@ -226,7 +226,7 @@ pub fn anchor_pin(env: Env, contract: &str) -> Result<LedgerAnchorPin, PinError>
 }
 
 /// Checks a committed anchor pin for `env`: its log and chain, EIP-55 contracts, the first deployment
-/// from epoch 1, `from_epoch` strictly increasing, no contract twice (§71.25).
+/// from epoch 1, `from_epoch` strictly increasing, no contract twice.
 pub fn check_anchor_pin(env: Env, pin: &LedgerAnchorPin) -> Result<(), PinError> {
     if pin.v != FORMAT_VERSION || pin.log_id != env.ledger_log_id() {
         return bad(format!(
@@ -244,7 +244,7 @@ pub fn check_anchor_pin(env: Env, pin: &LedgerAnchorPin) -> Result<(), PinError>
     let mut seen = std::collections::BTreeSet::new();
     for (i, d) in pin.deployments.iter().enumerate() {
         check_contract(&d.contract)?;
-        // FORMATS §71.61: each deployment names its chain. This writer only knows the env's chain.
+        // each deployment names its chain. This writer only knows the env's chain.
         if d.chain_id != env.chain_id() {
             return bad(format!(
                 "deployment from epoch {} is on chain {}, not {}",
@@ -263,7 +263,7 @@ pub fn check_anchor_pin(env: Env, pin: &LedgerAnchorPin) -> Result<(), PinError>
     Ok(())
 }
 
-/// A rotated anchor pin (§71.25): `previous` with a new deployment of `contract` from `from_epoch`.
+/// A rotated anchor pin: `previous` with a new deployment of `contract` from `from_epoch`.
 /// The replacement contract must have been deployed with `startN` = `from_epoch`, chained to the last
 /// good anchor on the previous contract; that is checked on chain by verifiers, not here.
 pub fn anchor_rotate(

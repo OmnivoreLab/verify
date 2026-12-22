@@ -1,4 +1,4 @@
-//! Verifying one downloaded ledger stream (FORMATS §49.1–49.3, §49.8; pb-ledger verify/verify.go
+//! Verifying one downloaded ledger stream (pb-ledger verify/verify.go
 //! `VerifyStream`). Input: every record of the stream from seq 1, as pb-ledger's read API serves
 //! them (`GET /ledger/streams/{stream}/records`), and the stream's tag key.
 //!
@@ -8,7 +8,7 @@
 //! record 1 is the version-1 tag-key commitment and later commitments carry consecutive versions
 //! (pb-ledger checkTagKey); `box.record` events sit in the stream their record names, carry a
 //! non-zero `box_pcr0`, and have an envelope derived from the record (occurred_at, event_id,
-//! record_hash; §49.5 b, c). The box signature and PCR0 pin (§49.5 d) are checked by the caller
+//! record_hash). The box signature and PCR0 pin are checked by the caller
 //! against pins from verified attestations. Inclusion in an epoch is checked separately (`epoch`).
 
 use base64::Engine;
@@ -23,12 +23,12 @@ use super::jcs;
 #[serde(deny_unknown_fields)]
 pub struct ServedRecord {
     pub event: Box<RawValue>,
-    /// The exact JCS bytes of the event, base64url without padding (FORMATS §49 P1, required).
+    /// The exact JCS bytes of the event, base64url without padding (required).
     #[serde(default)]
     pub event_jcs_b64u: Option<String>,
     pub seq: u64,
     pub prev: String,
-    /// Standard base64 with padding (frozen, §49 P2).
+    /// Standard base64 with padding (frozen).
     pub salt: String,
     pub tag: String,
     pub leaf: String,
@@ -92,9 +92,7 @@ pub enum StreamError {
     TagKeyLength,
     #[error("the served head ({head}) is beyond the last record served ({last})")]
     Truncated { head: u64, last: u64 },
-    #[error(
-        "seq {0}: event_jcs_b64u missing (FORMATS §49.1: the exact stored bytes are required)"
-    )]
+    #[error("seq {0}: event_jcs_b64u missing (the exact stored bytes are required)")]
     EventBytesMissing(u64),
     #[error("seq {0}: anchored after a pending record")]
     AnchoredAfterPending(u64),
@@ -110,7 +108,7 @@ pub enum StreamError {
     BoxReplay(u64),
 }
 
-/// FORMATS §49.5 (b), (c), and the payload pb-ledger builds (service/boxingest.go): the envelope of
+/// (b), (c), and the payload pb-ledger builds (service/boxingest.go): the envelope of
 /// a box record must be derived from the record itself, so the ledger cannot re-date or re-label it.
 /// `payload` is exactly `{record, record_hash}` with record_hash = SHA-256 of the canonical record;
 /// `occurred_at` = the record's `at`; `event_id` = pb-ledger's box event id for this stream.
@@ -157,7 +155,7 @@ fn check_box_envelope(
     {
         return bad("record is not the canonical encoding of its BoxRecord");
     }
-    // FORMATS §71.139: a failing key check names its class by the shared rule only (never
+    // a failing key check names its class by the shared rule only (never
     // exchange text, which could echo key material).
     if let pb_formats::record::RecordBody::KeyCheckFailing { class, .. } = &parsed.body {
         if !pb_formats::record::key_check_class_ok(class) {
@@ -175,12 +173,12 @@ fn check_box_envelope(
     // (b) occurred_at must equal record.at.
     let occurred = ev.get("occurred_at").and_then(|o| o.as_str());
     if occurred.is_none() || occurred != format_time_ms(at).as_deref() {
-        return bad("occurred_at is not the record's at (§49.5 b)");
+        return bad("occurred_at is not the record's at (b)");
     }
     // (c) event_id is pb-ledger's box event id of this record in this stream.
     let id = ev.get("event_id").and_then(|i| i.as_str());
     if id != Some(box_event_id(at as u64, stream, &hash).as_str()) {
-        return bad("event_id is not derived from the record and stream (§49.5 c)");
+        return bad("event_id is not derived from the record and stream (c)");
     }
     Ok(BoxIdentity {
         hash,
@@ -204,7 +202,7 @@ fn b64std(s: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(s).ok()
 }
 
-/// §49.8(a), (d): a `box.record` must be in `tenant:<t>` with record.tenant = t, `identity:<i>` with
+/// (d): a `box.record` must be in `tenant:<t>` with record.tenant = t, `identity:<i>` with
 /// record.identity = i, or `box` with both null; and carry a well-formed non-zero box_pcr0.
 fn check_box_record(
     stream: &str,
@@ -302,7 +300,7 @@ pub fn verify_stream(
                     return Err(StreamError::EventBytes(seq));
                 }
             }
-            // §49.1 requires the field; pb-ledger's pre-§49 server may still omit it.
+            // The current profile requires the field; pb-ledger's older server may still omit it.
             None if matches!(p, Profile::V49) => return Err(StreamError::EventBytesMissing(seq)),
             None => {}
         }

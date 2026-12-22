@@ -1,4 +1,4 @@
-//! Strict I-JSON JCS edges beyond pb-ledger's vectors (FORMATS §49.1: re-canonicalise with strict
+//! Strict I-JSON JCS edges beyond pb-ledger's vectors (re-canonicalise with strict
 //! I-JSON JCS, no duplicate keys, integers within ±(2^53−1), depth at most 64; a refusal makes the
 //! record invalid).
 

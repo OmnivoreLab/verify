@@ -1,5 +1,5 @@
 [Unit]
-Description=Watch pb-ledger's PCR0 allow-list for changes (FORMATS 31)
+Description=Watch pb-ledger's PCR0 allow-list for changes
 
 [Path]
 PathChanged=/var/lib/caphub-pcr0/allow/box-pcr0-allow.json

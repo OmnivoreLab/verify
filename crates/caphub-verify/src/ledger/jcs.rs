@@ -1,4 +1,4 @@
-//! Strict RFC 8785 (JCS) canonicalisation for ledger events (FORMATS §49 P1; pb-ledger
+//! Strict RFC 8785 (JCS) canonicalisation for ledger events (pb-ledger
 //! core/jcs.go). Strict I-JSON on input: valid UTF-8, no duplicate keys, no lone surrogates, no
 //! raw control characters in strings, nesting depth at most 64, and numbers must be integers within
 //! ±(2^53−1) (any notation: `1.0`, `1e2` and `-0` are integers). Output: keys sorted by UTF-16 code

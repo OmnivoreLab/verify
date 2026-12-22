@@ -1,4 +1,4 @@
-//! Shared fixtures for the CLI tests (FORMATS §7, §16): a signed release-log mirror that
+//! Shared fixtures for the CLI tests: a signed release-log mirror that
 //! activates a box version. Used by `cli_verify_box` and `cli_verify_stream`.
 #![allow(dead_code)]
 
@@ -250,7 +250,7 @@ pub fn mirror_fork(
         last_at = at;
     }
     // `refused` copies of one activation of release 2 that two managers signed but that names
-    // another PCR0: refused on content (FORMATS §71.20), the first a signers' act, the rest replays.
+    // another PCR0: refused on content, the first a signers' act, the rest replays.
     if refused > 0 {
         let mut e = LogEntry {
             v: 1,
@@ -283,7 +283,7 @@ pub fn mirror_fork(
     root
 }
 
-/// Current Unix ms (stored attestations are judged at their own signed timestamp, §25.2).
+/// Current Unix ms (stored attestations are judged at their own signed timestamp).
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

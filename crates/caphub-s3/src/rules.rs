@@ -1,20 +1,20 @@
 //! The shared, network-free rules for turning the release-log bucket's listing and objects into
-//! pb-releaselog `StoredEntry` values (FORMATS §24.4–24.5, §34.1, §35.1, §69.3–69.4). The local
+//! pb-releaselog `StoredEntry` values. The local
 //! mirror (caphub-verify) and the live S3 reader both go through them, so they cannot drift.
 //!
 //! - Only keys exactly `entries/<12 digits>.json` are considered; every other key is ignored,
-//!   with no error and no `StoredEntry` (§67.3, §69.3). So no key name can stop a reader or reach
+//!   with no error and no `StoredEntry`. So no key name can stop a reader or reach
 //!   a file path.
 //! - Rows come in S3's ListObjectVersions order: keys together, each key's versions newest first.
 //!   A mirror keeps that order and never re-sorts. The OLDEST version is the key's LAST version
-//!   row (§69.4); delete markers are counted, never read. A key's rows not listed together is a
+//!   row; delete markers are counted, never read. A key's rows not listed together is a
 //!   transient inconsistency (`ListingOrder`). A key with only markers has `versions == 0` and
 //!   `stored_at == 0`.
 //! - An object counts as having a full-object checksum only if `x-amz-checksum-type: FULL_OBJECT`
-//!   is present and `x-amz-checksum-sha256` matches the bytes (§69.4). Anything else (no checksum,
+//!   is present and `x-amz-checksum-sha256` matches the bytes. Anything else (no checksum,
 //!   no type, a composite, another algorithm) is a deterministic no-op
 //!   (`full_object_checksum = false`). A mismatch, or a failed fetch, is a transient pause
-//!   (`bytes: Err`). Objects are read up to 1 MiB + 1 byte; larger is a no-op (§18.5).
+//!   (`bytes: Err`). Objects are read up to 1 MiB + 1 byte; larger is a no-op.
 
 use std::collections::BTreeMap;
 
@@ -24,7 +24,7 @@ use pb_releaselog::StoredEntry;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Most bytes ever read of one object: anything larger is a no-op anyway (§18.5).
+/// Most bytes ever read of one object: anything larger is a no-op anyway.
 pub const READ_CAP: usize = pb_releaselog::MAX_OBJECT_BYTES + 1;
 
 /// One row of S3's version listing (also the local mirror's `index.json` row).
@@ -43,14 +43,14 @@ pub struct IndexRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checksum_sha256: Option<String>,
     /// S3 ChecksumType: `FULL_OBJECT` or `COMPOSITE` (multipart). Absent = no full-object
-    /// checksum (§69.4).
+    /// checksum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checksum_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum RulesError {
-    /// Kept for callers matching on it; odd keys are now ignored, never an error (§69.3).
+    /// Kept for callers matching on it; odd keys are now ignored, never an error.
     #[error("a listing row names a key outside entries/: {0}")]
     BadKey(String),
     #[error("a listing row carries an unsafe version id")]
@@ -59,14 +59,14 @@ pub enum RulesError {
     ListingOrder,
 }
 
-/// Exactly `entries/<12 digits>.json` (§67.3, §69.3): the only keys any reader considers.
+/// Exactly `entries/<12 digits>.json`: the only keys any reader considers.
 pub fn is_entry_key(key: &str) -> bool {
     key.strip_prefix("entries/")
         .and_then(|k| k.strip_suffix(".json"))
         .is_some_and(|n| n.len() == 12 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Exactly `attestations/<96 lowercase hex>.json` (FORMATS §71.95): an archived box attestation.
+/// Exactly `attestations/<96 lowercase hex>.json`: an archived box attestation.
 pub fn is_attestation_key(key: &str) -> bool {
     key.strip_prefix("attestations/")
         .and_then(|k| k.strip_suffix(".json"))
@@ -95,7 +95,7 @@ pub struct KeyListing {
     pub delete_markers: u32,
 }
 
-/// Groups rows in S3's listing order (§69.4): rows of keys other than `entries/<12 digits>.json`
+/// Groups rows in S3's listing order: rows of keys other than `entries/<12 digits>.json`
 /// are ignored; each key's rows must be together; the last version row of a key is its oldest.
 fn group(rows: Vec<IndexRow>, mirror: bool) -> Result<BTreeMap<String, KeyListing>, RulesError> {
     let mut by_key: BTreeMap<String, KeyListing> = BTreeMap::new();
@@ -164,7 +164,7 @@ pub struct Fetched {
     pub checksum_type: Option<String>,
 }
 
-/// §34.1, §69.4: Ok((bytes, true)) only for a FULL_OBJECT SHA-256 that matches; Ok((bytes, false))
+/// Ok((bytes, true)) only for a FULL_OBJECT SHA-256 that matches; Ok((bytes, false))
 /// for anything else (none, no type, composite, oversized: a deterministic no-op); Err for a
 /// full-object mismatch (a pause).
 pub fn checked_body(f: Fetched) -> Result<(Vec<u8>, bool), String> {
@@ -408,14 +408,14 @@ mod tests {
             assert_eq!(
                 checked_body(fetched(b"hello", Some(good.clone()), Some(ty))).unwrap(),
                 (b"hello".to_vec(), false),
-                "{ty:?}: exactly FULL_OBJECT (§69.4)"
+                "{ty:?}: exactly FULL_OBJECT"
             );
         }
         // No type (even with a right value), no checksum, a composite: a deterministic no-op.
         assert_eq!(
             checked_body(fetched(b"hello", Some(good.clone()), None)).unwrap(),
             (b"hello".to_vec(), false),
-            "§69.4: type must be present"
+            "type must be present"
         );
         assert_eq!(
             checked_body(fetched(b"hello", Some(wrong.clone()), None)).unwrap(),

@@ -20,7 +20,7 @@
     ],
     "paused_at": null
   },
-  "format": "FORMATS §24 (contracts-v0.10)",
+  "format": "release-log scenarios (contracts-v0.10)",
   "name": "newer_version_ignored",
   "objects": [
     {

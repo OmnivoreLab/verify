@@ -13,7 +13,7 @@ fn alarm(id: AlarmId, subject: impl Into<String>, detail: impl Into<String>) -> 
     }
 }
 
-/// `box-keys-{n:04}.json` with n ≥ 1 and at most u32 (FORMATS §53.8): exactly `n` zero-padded to at
+/// `box-keys-{n:04}.json` with n ≥ 1 and at most u32: exactly `n` zero-padded to at
 /// least 4 digits, no other leading zeros, no sign.
 pub fn sealed_file_number(name: &str) -> Option<u32> {
     let digits = name.strip_prefix("box-keys-")?.strip_suffix(".json")?;
@@ -62,7 +62,7 @@ pub fn sealed_listing(keys: &[String]) -> Vec<Alarm> {
 }
 
 /// W-LED-8: the list pb-ledger enforces (`GET /v1/box-pcr0-allow`) against the list recomputed from
-/// the verified release log (FORMATS §31.4).
+/// the verified release log.
 pub fn pcr0_allow_list(served: &BTreeSet<String>, recomputed: &BTreeSet<String>) -> Option<Alarm> {
     if served == recomputed {
         return None;

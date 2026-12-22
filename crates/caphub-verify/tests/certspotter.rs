@@ -241,7 +241,7 @@ fn spec_formats_71_90_staging_entries_pin_the_full_certificate() {
     );
 }
 
-/// FORMATS §71.156: a certificate for a name UNDER the keys host (the per-release `r<N>.<host>`,
+/// a certificate for a name UNDER the keys host (the per-release `r<N>.<host>`,
 /// or any other) is judged like the keys host's own: a non-attested key alarms (HALT), the
 /// attested key of a live version passes.
 #[test]

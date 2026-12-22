@@ -2,7 +2,7 @@
 //!
 //! caphub-s3's PUT answers Created, AlreadySame (an earlier attempt landed) or Conflict. The
 //! publish loop treats the last two as a taken key and reads the log again: our own bytes are
-//! then found as landed, other bytes move the free key on (FORMATS §24.6).
+//! then found as landed, other bytes move the free key on.
 
 use caphub_s3::client::{Put as S3Put, S3Client, S3Error};
 use pb_releaselog::StoredEntry;

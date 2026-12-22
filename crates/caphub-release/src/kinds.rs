@@ -1,5 +1,5 @@
-//! Entry bodies, built from the log and from build manifests rather than typed in (FORMATS §7,
-//! §28.3, §35.3, §46). These checks catch operator mistakes early with a clear message; the
+//! Entry bodies, built from the log and from build manifests rather than typed in.
+//! These checks catch operator mistakes early with a clear message; the
 //! dry-run through pb-releaselog (the readers' rules) still decides.
 
 use std::net::IpAddr;
@@ -55,22 +55,22 @@ pub struct ReleaseInput<'a> {
     pub component: &'a str,
     pub version: &'a str,
     pub source_sha256: Hash32,
-    /// One reproducible-build manifest per image (§46.3), all from one commit.
+    /// One reproducible-build manifest per image, all from one commit.
     pub manifests: &'a [BuildManifest],
     /// The image whose PCR0–2 identify an enclave release (the box); None for other components.
     pub enclave_image: Option<&'a str>,
     pub build_record: Option<String>,
     pub log: LogName,
-    /// The trust root of the log being written: every image must have been built with it (§16).
+    /// The trust root of the log being written: every image must have been built with it.
     pub trust_root: &'a Hash32,
-    /// The committed `release/box-config.<log>.json` at the release commit (§71.18).
+    /// The committed `release/box-config.<log>.json` at the release commit.
     pub box_config: &'a [u8],
     /// The mode A key list of the last activated release of this component, from
-    /// [`previous_mode_a_list`]: the new list must extend it (§71.17).
+    /// [`previous_mode_a_list`]: the new list must extend it.
     pub previous_mode_a: Option<&'a [String]>,
 }
 
-/// A `release` body from build manifests (§46).
+/// A `release` body from build manifests.
 pub fn release(r: &ReleaseInput) -> Result<EntryBody, KindError> {
     let Some(first) = r.manifests.first() else {
         return bad("a release needs at least one build manifest");
@@ -114,7 +114,7 @@ pub fn release(r: &ReleaseInput) -> Result<EntryBody, KindError> {
                 r.log.as_str()
             ));
         }
-        // §46, §71.70: SHA-256 of the log's trust-root FILE (64 hex + "\n"), as the image build records it and
+        // SHA-256 of the log's trust-root FILE (64 hex + "\n"), as the image build records it and
         // `caphub verify rebuild` checks it; not the root value itself.
         let root_file_sha256 = trust_root_file_sha256(r.trust_root);
         if m.trust_root_sha256 != root_file_sha256 {
@@ -126,7 +126,7 @@ pub fn release(r: &ReleaseInput) -> Result<EntryBody, KindError> {
                 m.trust_root_sha256.0.chars().take(64).collect::<String>()
             ));
         }
-        // §46.4: OCI digest form only.
+        // OCI digest form only.
         let digest_ok = m
             .docker_image_id
             .strip_prefix("sha256:")
@@ -144,7 +144,7 @@ pub fn release(r: &ReleaseInput) -> Result<EntryBody, KindError> {
         });
     }
     images.sort_by(|a, b| a.name.cmp(&b.name));
-    // §71.17/§71.18: every image was built from the committed box config, whose mode A list extends
+    // every image was built from the committed box config, whose mode A list extends
     // the last activated release's.
     let arns = crate::relfiles::read_box_config(r.box_config, r.log)?;
     let cfg_sha = Hash32::of(r.box_config);
@@ -189,7 +189,7 @@ pub fn release(r: &ReleaseInput) -> Result<EntryBody, KindError> {
     })
 }
 
-/// The mode A key list a new release of `component` must extend (§71.17): that of the last activated
+/// The mode A key list a new release of `component` must extend: that of the last activated
 /// release of the same component, read from `previous` (one build manifest of that release). The log's
 /// release entry doesn't carry the list, so the manifest is tied to it by commit, image name, digest and
 /// input fingerprint. `None` when the component was never activated.
@@ -227,7 +227,7 @@ pub fn previous_mode_a_list<'m>(
     };
     let Some(m) = previous else {
         return bad(format!(
-            "release seq {seq} of {component} is activated: give one of its build manifests with --previous-manifest, so the new mode A key list can be checked against it (§71.17)"
+            "release seq {seq} of {component} is activated: give one of its build manifests with --previous-manifest, so the new mode A key list can be checked against it"
         ));
     };
     let same_image = images.iter().any(|i| {
@@ -249,7 +249,7 @@ pub fn previous_mode_a_list<'m>(
     Ok(Some(&m.rulebook_mode_a_kms_arns))
 }
 
-/// The release entry `release_seq` names, with its PCRs (§28.3).
+/// The release entry `release_seq` names, with its PCRs.
 fn release_pcrs(view: &LogView, release_seq: u64) -> Result<Option<&Pcrs>, KindError> {
     match view.entry(release_seq).map(|e| &e.body) {
         Some(EntryBody::Release { pcrs, .. }) => Ok(pcrs.as_ref()),
@@ -297,8 +297,8 @@ pub fn staging_passed_body(
     })
 }
 
-/// `activation` of an enclave release: PCR0 taken from the release entry (§35.3), staging passed,
-/// and a reason for the fast lane (§7).
+/// `activation` of an enclave release: PCR0 taken from the release entry, staging passed,
+/// and a reason for the fast lane.
 pub fn activation(
     view: &LogView,
     release_seq: u64,
@@ -328,7 +328,7 @@ pub fn activation(
 
 /// A switch scope from its command-line form: `all`, `exchange:<name>`, `tenant:<hex>`,
 /// `account:<hex>`, `identity:<hex>`, `box-version:<pcr0>`. Malformed scopes are refused here,
-/// never published as an off switch that matches nothing (§18.3).
+/// never published as an off switch that matches nothing.
 pub fn parse_scope(s: &str) -> Result<SwitchScope, KindError> {
     let (kind, arg) = s.split_once(':').unwrap_or((s, ""));
     let hash = |what: &str| -> Result<Hash32, KindError> {
@@ -441,7 +441,7 @@ pub fn break_glass(server_id: &str, minutes: u32, reason: &str) -> Result<EntryB
     })
 }
 
-/// Who must sign a key-set change (§7): engineers if only engineer members change, else managers.
+/// Who must sign a key-set change: engineers if only engineer members change, else managers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySetChange {
     EngineersOnly,
@@ -490,7 +490,7 @@ pub fn key_set(
     ))
 }
 
-/// §71.70: a build manifest's `trust_root_sha256` is the SHA-256 of the log's trust-root FILE as committed
+/// a build manifest's `trust_root_sha256` is the SHA-256 of the log's trust-root FILE as committed
 /// (`release/trust-root*.sha256`: the root's 64 lowercase hex and one "\n"), not the root value itself.
 pub fn trust_root_file_sha256(root: &Hash32) -> Hash32 {
     Hash32::of(crate::genesis::trust_root_file(root).as_bytes())

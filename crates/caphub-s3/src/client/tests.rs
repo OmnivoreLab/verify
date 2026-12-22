@@ -401,7 +401,7 @@ fn junk_keys_extending_the_key_are_not_paged_through() {
 
 #[test]
 fn oversized_objects_are_a_no_op_not_a_pause() {
-    // §18.5: read up to the cap, never an error. Listed size known: no download at all.
+    // read up to the cap, never an error. Listed size known: no download at all.
     let big = vec![b'x'; 2 << 20];
     let (ep, log) = stub(vec![
         ok(listing(K, &[(K, "v1", false, 1)], false, None)),
@@ -581,7 +581,7 @@ fn put_reads_back_on_412() {
 
 #[test]
 fn uploads_carry_no_encryption_headers() {
-    // §69.1: entries/ objects are SSE-S3 only, so every reader can fetch them: no KMS, no SSE-C.
+    // entries/ objects are SSE-S3 only, so every reader can fetch them: no KMS, no SSE-C.
     let (ep, log) = stub(vec![(200, vec![], vec![])]);
     let mut c = S3Config::new(&ep, "eu-central-1", "bkt");
     c.addressing = Addressing::Path;
@@ -607,7 +607,7 @@ fn uploads_carry_no_encryption_headers() {
 
 #[test]
 fn a_get_with_a_checksum_but_no_type_is_a_no_op() {
-    // §69.4 on the live path: only x-amz-checksum-type FULL_OBJECT counts.
+    // on the live path: only x-amz-checksum-type FULL_OBJECT counts.
     let body = b"{}";
     let reply = (
         200,

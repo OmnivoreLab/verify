@@ -1,5 +1,5 @@
 [Unit]
-Description=Retry signalling pb-ledger about its PCR0 allow-list (FORMATS 31)
+Description=Retry signalling pb-ledger about its PCR0 allow-list
 
 [Timer]
 OnBootSec=45s

@@ -13,7 +13,7 @@ pub struct AwsConfig {
     pub accounts: Vec<String>,
     /// The key-admin role ARN(s) (`arn:aws:iam::<acct>:role/<name>`).
     pub key_admin_role_arns: Vec<String>,
-    /// The door EC2 instance role(s) (FORMATS §63.7) and the signing bucket its `sealed/` grant is in.
+    /// The door EC2 instance role(s) and the signing bucket its `sealed/` grant is in.
     pub door_role_arns: Vec<String>,
     pub signing_bucket: String,
     /// The named deployer principals: the only ones whose
@@ -47,7 +47,7 @@ fn alarm(id: AlarmId, e: &TrailEvent, detail: String) -> Alarm {
     }
 }
 
-/// Door-role S3 calls allowed by FORMATS §63.7: object get/put under `sealed/`, and listings with a
+/// Door-role S3 calls allowed: object get/put under `sealed/`, and listings with a
 /// `sealed/` prefix, in the signing bucket.
 fn door_s3_allowed(cfg: &AwsConfig, e: &TrailEvent) -> bool {
     if e.s3_bucket.as_deref() != Some(cfg.signing_bucket.as_str()) {
@@ -525,7 +525,7 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    // FORMATS §63.7: the door role's S3 use is sealed/ get/put/list in the signing bucket only;
+    // the door role's S3 use is sealed/ get/put/list in the signing bucket only;
     // anything else halts All (denied attempts too).
     #[test]
     fn door_s3_scope() {

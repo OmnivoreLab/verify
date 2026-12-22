@@ -1,4 +1,4 @@
-//! Uploading a signed entry (FORMATS §24.5–24.6, §69.5).
+//! Uploading a signed entry.
 //!
 //! 1. Read the log. If a valid entry with the same signing bytes is already in it (the same
 //!    content, whoever's signatures it carries), it is done: never published twice. If its seq /
@@ -8,7 +8,7 @@
 //! 3. PUT the same bytes at the first free key with `If-None-Match` and the SHA-256 checksum.
 //! 4. On 412, read on from the colliding key (never from key 1 again) and go back to 1. There is
 //!    no retry cap: junk at the next free key only moves the free key on, so nothing anyone writes
-//!    can block an entry, not even an emergency off switch (§69.5).
+//!    can block an entry, not even an emergency off switch.
 
 use pb_formats::releaselog::{EntryBody, LogEntry};
 use pb_formats::Hash32;

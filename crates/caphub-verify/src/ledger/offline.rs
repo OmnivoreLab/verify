@@ -1,7 +1,7 @@
 //! A downloaded stream on disk, for `caphub verify stream --dir`:
 //! - `tag-key.json`: `{"stream": "<name>", "tag_key": "0x<64 hex>"}` (GET …/tag-key);
 //! - `pages/*.json`: `StreamPage`s from GET …/records, any number, any order;
-//! - `roots/<n>.root.json`: signed `EpochRoot`s from the public store (§49.6);
+//! - `roots/<n>.root.json`: signed `EpochRoot`s from the public store;
 //! - `leafsets/<n>.lset`: leaf-set files from the public store.
 //!
 //! Pages should come from one download pass: a record served as pending before a later record
@@ -10,9 +10,9 @@
 //! Download roots and leaf sets before pages: a record appended and sealed after the pages were
 //! fetched is otherwise indistinguishable from a withheld one, and is refused.
 //!
-//! Pages are parsed with `from_slice_checked` (FORMATS §1): a float or a non-canonical integer
+//! Pages are parsed with `from_slice_checked`: a float or a non-canonical integer
 //! notation (`1.0`, `1e2`, `-0`) anywhere in a page, including inside an event, is refused as
-//! malformed served data, although strict JCS (§49.1) would read `1.0` as the integer 1. pb-ledger
+//! malformed served data, although strict JCS would read `1.0` as the integer 1. pb-ledger
 //! serves canonical bytes, so only a hostile or broken server is affected, and the outcome is a
 //! refusal, never a pass.
 //!

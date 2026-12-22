@@ -347,7 +347,7 @@ fn a_kms_part_that_cannot_start_keeps_cloudtrail_alarms_and_exits_2() {
     std::fs::remove_dir_all(&f.dir).unwrap();
 }
 
-// ------------------------------------------------- sealing keys (FORMATS §71.119)
+// ------------------------------------------------- sealing keys
 
 const P669: &str = "669ca086037171743d0d74f5ef8fca4d3ad3ebdcd1602ed1a4be1f00784b7da3882e484f588ba44fc5b2ec404669f914";
 const P850: &str = "85013344d4175297344f976b092fc3bc6f5fa40a2aa3f4849a38b41b186f9bae42f7b3259313089d9a4871c94b766d7a";
@@ -526,7 +526,7 @@ fn sealing_keys_resolve_from_the_historic_trail_and_w_aws_15_judges_the_window()
     assert!(!nr.contains(&format!("sealing key of {PFC}")), "{nr}");
     assert!(s["ran"].to_string().contains("W-AWS-15"), "{s}");
     // The live version (79b3bef4) resolved and the unresolved ones are switched off: no
-    // coverage gap (§71.119 amendment, negative case).
+    // coverage gap (amendment, negative case).
     assert!(
         !alarms.iter().any(|a| a["id"] == "W-AWS-15-UNCOVERED"),
         "{alarms:?}"
@@ -582,7 +582,7 @@ fn a_missing_or_replaced_historic_log_alarms_and_a_future_trail_start_is_refused
             .any(|a| a["id"] == "W-AWS-9" && a["detail"].to_string().contains(what))
     };
     assert!(alarm("SHA-256 differs"), "{lines:?}");
-    // 79b3bef4 is live and its evidence is gone: a coverage gap, never a pass (§71.119
+    // 79b3bef4 is live and its evidence is gone: a coverage gap, never a pass (the
     // amendment, positive case; the run cannot exit 0 or 3).
     assert!(
         lines
@@ -686,7 +686,7 @@ fn a_future_ledger_began_ms_is_refused() {
     std::fs::remove_dir_all(&f.dir).unwrap();
 }
 
-/// FORMATS §71.142 (B): watch-config sealing_key_pins entries are shape-checked (96-hex pcr0,
+/// (B): watch-config sealing_key_pins entries are shape-checked (96-hex pcr0,
 /// key id, 64-hex policy_jcs_sha256); a bad entry or an unknown field is refused (exit 2).
 #[test]
 fn sealing_key_pins_are_shape_checked() {
@@ -719,7 +719,7 @@ fn sealing_key_pins_are_shape_checked() {
     std::fs::remove_dir_all(&f.dir).unwrap();
 }
 
-/// Security review (§71.142 B): a mis-cased key id or a duplicate pcr0/key_id pin is refused.
+/// Security review: a mis-cased key id or a duplicate pcr0/key_id pin is refused.
 #[test]
 fn sealing_key_pins_refuse_uppercase_ids_and_duplicates() {
     let f = fixture("sealpins2", false, false);
@@ -744,7 +744,7 @@ fn sealing_key_pins_refuse_uppercase_ids_and_duplicates() {
     std::fs::remove_dir_all(&f.dir).unwrap();
 }
 
-/// FORMATS §71.142: approved_event_ids entries are `{event_id, mapping}` objects; a bare string
+/// approved_event_ids entries are `{event_id, mapping}` objects; a bare string
 /// (yesterday's shape), a missing mapping or a malformed id makes the run CouldNotRun (exit 2).
 #[test]
 fn approved_event_ids_need_an_id_and_a_mapping() {

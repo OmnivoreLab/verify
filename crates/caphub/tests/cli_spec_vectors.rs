@@ -1,4 +1,4 @@
-//! caphub-spec-tests' FORMATS §24 release-log scenarios (signing-box pb/caphub-spec-tests 1550b1a)
+//! caphub-spec-tests' release-log scenarios
 //! run through the `caphub verify release` binary: each scenario becomes a bucket mirror (S3
 //! checksums, rows in S3 order with each key's newest version first, delete markers; an
 //! unfetchable object gets a wrong checksum, which a reader must treat as unfetchable).
@@ -25,7 +25,7 @@ fn write_mirror(dir: &Path, s: &Value) {
             .iter()
             .map(|v| B64u(v.as_str().unwrap().into()).decode().unwrap())
             .collect();
-        // S3 listing order (§69.4): a key's newest row first, so its oldest version comes last.
+        // S3 listing order: a key's newest row first, so its oldest version comes last.
         if o["delete_marker"].as_bool().unwrap() {
             index.push(json!({"key": key, "stored_at": at + 1000, "is_delete_marker": true}));
         }
@@ -94,7 +94,7 @@ fn spec_formats_24_spec_tests_scenarios_through_verify_release() {
                 .as_array()
                 .unwrap()
                 .iter()
-                // Every no-op kind: junk, a signed entry refused on content (§71.20), a fork.
+                // Every no-op kind: junk, a signed entry refused on content, a fork.
                 .filter(|a| {
                     [
                         "ignored",

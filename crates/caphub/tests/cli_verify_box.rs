@@ -1,4 +1,4 @@
-//! Rules: SPEC "Watchers: Live box"; FORMATS §10, §13.8, §7 (activation).
+//! Live box checks and activation.
 #![allow(dead_code, unused_imports)]
 
 use std::io::{Read, Write};
@@ -23,7 +23,7 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-// ---------- FORMATS §31: `verify release --pcr0-allow-out` ----------
+// ---------- `verify release --pcr0-allow-out` ----------
 
 fn allow_out(d: &Path, root: &str, out: &Path) -> (i32, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_caphub"))
@@ -196,9 +196,9 @@ fn spec_formats_31_allow_list_is_written_when_the_log_verifies_with_alarms_exit_
     std::fs::remove_dir_all(d).unwrap();
 }
 
-// ---------- `verify box`: every failure path is non-zero (SPEC "Watchers: Live box") ----------
+// ---------- `verify box`: every failure path is non-zero ----------
 
-// ---------- `verify file` (FORMATS §29, §34.3, §10 pins, §13.8) ----------
+// ---------- `verify file` (pins) ----------
 
 use caphub_verify::boxfile::{box_signing_bytes, BoxSigned};
 
@@ -286,15 +286,15 @@ fn spec_cli_output_mirror_key_with_escape_is_cleaned() {
     rows.push(serde_json::json!({"key": "entries/\u{1b}[2J\u{1b}]0;x\u{7}.txt", "stored_at": 1}));
     std::fs::write(&idx, serde_json::to_vec(&rows).unwrap()).unwrap();
     let (code, err) = allow_out(&d, &root, &d.join("allow.json"));
-    // An odd key name is ignored (FORMATS §69.3): never read, never printed raw.
+    // An odd key name is ignored: never read, never printed raw.
     assert_eq!(code, 0, "{err:?}");
     assert_clean(&err);
     std::fs::remove_dir_all(d).unwrap();
 }
 
-// ---------- `verify cert` (SPEC Watchers: keys-page certificate; FORMATS §33.2) ----------
+// ---------- `verify cert` (keys-page certificate) ----------
 
-// ---------- `verify rebuild` end to end (FORMATS §46.5) ----------
+// ---------- `verify rebuild` end to end ----------
 
 fn build_manifest(root: &str, pcr_hex: &str) -> serde_json::Value {
     serde_json::json!({
@@ -304,7 +304,7 @@ fn build_manifest(root: &str, pcr_hex: &str) -> serde_json::Value {
         "docker_image_id": rel_digest(),
         "pcrs": {"pcr0": pcr_hex, "pcr1": pcr_hex, "pcr2": pcr_hex},
         "tools": [{"name": "nitro-cli", "version": "x", "sha256": Hash32::of(b"t").0}],
-        // FORMATS §71.18 (bound by PCR0; not compared by verify rebuild).
+        // (bound by PCR0; not compared by verify rebuild).
         "box_config_sha256": Hash32::of(b"box config").0,
         "rulebook_mode_a_kms_arns": [format!("arn:aws:kms:eu-west-1:111111111111:key/{}", "0".repeat(32))]
     })
@@ -541,7 +541,7 @@ fn spec_formats_69_2_pcr0_allow_list_never_goes_backwards() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// Certificate parameters issued while the test box version is activated and on (FORMATS §69.7
+/// Certificate parameters issued while the test box version is activated and on (the check
 /// judges a certificate by its notBefore against the versions active then).
 fn issued_now(names: Vec<String>) -> Result<rcgen::CertificateParams, rcgen::Error> {
     let mut p = rcgen::CertificateParams::new(names)?;
@@ -584,7 +584,7 @@ fn jan1_ms(y: i32) -> u64 {
 fn spec_formats_71_pcr0_allow_list_written_despite_alarms_so_off_switches_propagate() {
     // A historical high-severity alarm (an equivocation) must never freeze the allow-list: the
     // off switch after it still reaches pb-ledger. The list is written whenever the chain
-    // validates, except when it would go back (§69.2).
+    // validates, except when it would go back.
     let d = tmp("allow-equiv-off");
     let pcr = hex::encode(PCR);
     let root = mirror_fork(

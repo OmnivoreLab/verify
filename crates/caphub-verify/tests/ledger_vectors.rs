@@ -1,6 +1,6 @@
 //! pb-ledger's cross-language vectors (pb-formats `vectors/ledger.vectors.json` and
-//! `ledger.tagcommit.json`, FORMATS §59, read through `pb_formats::vectors`) through the Rust
-//! proof-ledger primitives under the FORMATS §49 profile (leaf domain and tag-key domain from pb-formats, 0x02 padding leaves).
+//! `ledger.tagcommit.json`, read through `pb_formats::vectors`) through the Rust
+//! proof-ledger primitives under the current profile (leaf domain and tag-key domain from pb-formats, 0x02 padding leaves).
 
 use caphub_verify::ledger::core::*;
 use caphub_verify::ledger::jcs;
@@ -14,7 +14,7 @@ fn h(v: &Value) -> H {
     parse_hash(v.as_str().unwrap()).unwrap_or_else(|| panic!("hash {v}"))
 }
 
-/// FORMATS §61.8: the vectors hold no secrets; each test key or secret is named by a label and
+/// the vectors hold no secrets; each test key or secret is named by a label and
 /// derived as SHA-256("ledger-vectors/" ‖ label).
 fn derived(label: &Value) -> Vec<u8> {
     let l = label.as_str().unwrap_or_else(|| panic!("label {label}"));
@@ -26,7 +26,7 @@ fn hs(v: &Value) -> Vec<H> {
 }
 
 fn profile(v: &Value) -> Profile {
-    // The vectors are the §49 profile: their domain is pb-formats' constant.
+    // The vectors are the current profile: their domain is pb-formats' constant.
     assert_eq!(
         v["leaf_domain"].as_str().unwrap().as_bytes(),
         pb_formats::ledger::LEAF_DOMAIN
@@ -102,7 +102,7 @@ fn spec_formats_49_padding_pairs() {
     let secret = derived(&pad["padding_secret_label"]);
     for c in pad["cases"].as_array().unwrap() {
         let n = c["n"].as_u64().unwrap();
-        // The per-epoch pad key is secret-derived, so the vectors no longer list it (§61.8); the
+        // The per-epoch pad key is secret-derived, so the vectors no longer list it; the
         // pairs below check it end to end.
         let k = pad_key(&secret, n);
         for pr in c["pairs"].as_array().unwrap() {

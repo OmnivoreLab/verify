@@ -1,5 +1,5 @@
 #!/bin/sh
-# FORMATS §31.3: refresh pb-ledger's PCR0 allow-list from the verified release log.
+# refresh pb-ledger's PCR0 allow-list from the verified release log.
 #
 # Runs UNPRIVILEGED (user caphub-pcr0) from caphub-pcr0-allow.timer. `caphub verify release
 # --pcr0-allow-out` (cli-verify) verifies the whole log against the trust root from the
@@ -8,8 +8,8 @@
 # compares the file with what it last signalled, so a failed signal is retried.
 #
 # Exit codes (caphub verify): 0 verified; 5 verified with only no-op junk alarms (treated as 0,
-# §69.10); 3 verified and written, but the log has real alarms, or the list would have gone back
-# in log seq (§69.2: the old file is kept). Otherwise the new list is valid and applied; either way
+# by design); 3 verified and written, but the log has real alarms, or the list would have gone back
+# in log seq (the old file is kept). Otherwise the new list is valid and applied; either way
 # the unit fails so someone looks; anything else = not verified, file untouched.
 #
 # Configuration (EnvironmentFile, see pcr0-allow.env.example):
@@ -35,10 +35,10 @@ status=0
     --pcr0-allow-out "$ALLOW_FILE" || status=$?
 case "$status" in
     0) ;;
-    # §69.10: chain valid, only no-op junk alarms (objects any uploader could write): the list is
+    # chain valid, only no-op junk alarms (objects any uploader could write): the list is
     # valid and written, like 0; the junk is reported by caphub itself.
     5) status=0 ;;
-    3) echo "ALARM: the release log has alarms (see above); the PCR0 allow-list was still written, unless caphub reported §69.2 above (then the old list is kept)" >&2 ;;
+    3) echo "ALARM: the release log has alarms (see above); the PCR0 allow-list was still written, unless caphub reported that the list would go back in log seq (then the old list is kept)" >&2 ;;
     *) echo "ALARM: release log not verified (exit $status); PCR0 allow-list left as it was" >&2 ;;
 esac
 exit "$status"

@@ -1,11 +1,11 @@
-//! The box's signature on the chain objects it writes (FORMATS §29), and record-key pins (§16).
+//! The box's signature on the chain objects it writes, and record-key pins.
 //!
 //! `IdentityRecordFile`, `KeyRecordFile` and `RuleBookFile` carry `box_signature`: ML-DSA-65 by the
 //! box's record key over `"caphub-box-file-v1\n"` ‖ canonical bytes of the file with
 //! `box_signature` = null. The key must be pinned, and a pin is made ONLY from a verified
 //! attestation document whose PCR0 the release log activated. A file then counts only if its S3
 //! LastModified is earlier than the S3 stored time of that version's first unreversed
-//! BoxVersion off_switch (§34.3): switching a version off does not invalidate what it wrote before.
+//! BoxVersion off_switch: switching a version off does not invalidate what it wrote before.
 
 use aws_lc_rs::signature::{UnparsedPublicKey, ML_DSA_65};
 use pb_formats::attestation::AttestationResponse;
@@ -31,9 +31,7 @@ pub enum BoxFileError {
     NotPinned(String),
     #[error("box signature does not verify")]
     BadSignature,
-    #[error(
-        "box version {0} was not activated and switched on when this file was stored (FORMATS §69.8)"
-    )]
+    #[error("box version {0} was not activated and switched on when this file was stored")]
     NotActiveWhenStored(String),
     #[error("pin: {0}")]
     Pin(String),
@@ -82,7 +80,7 @@ pub fn verify_box_file<'p, T: BoxSigned + Clone>(
 ) -> Result<(T, &'p PinnedRecordKey), BoxFileError> {
     let file: T = pb_formats::canonical::from_slice_checked(bytes)
         .map_err(|e| BoxFileError::Parse(T::KIND, crate::cli::clean(e)))?;
-    // Stored files are exact canonical JSON, as the box requires of what it reads (§13.13).
+    // Stored files are exact canonical JSON, as the box requires of what it reads.
     if canonical_bytes(&file).ok().as_deref() != Some(bytes) {
         return Err(BoxFileError::Parse(T::KIND, "not in canonical form".into()));
     }
@@ -103,10 +101,10 @@ pub fn verify_box_file<'p, T: BoxSigned + Clone>(
     Ok((file, pin))
 }
 
-/// Makes a pin from a stored attestation (FORMATS §10, §16, §25.2): the document is re-verified at
+/// Makes a pin from a stored attestation: the document is re-verified at
 /// its own signed timestamp against `roots`; `user_data` binds
 /// SHA-256(record_public_key); and its PCR0 must be activated in the verified release log. Whether a
-/// given file still counts after an off switch is decided per file (§34.3, `verify_stored_box_file`).
+/// given file still counts after an off switch is decided per file (`verify_stored_box_file`).
 pub fn pin_from_attestation(
     resp: &AttestationResponse,
     roots: &[Vec<u8>],
@@ -149,7 +147,7 @@ pub fn pin_from_attestation(
     })
 }
 
-/// Makes a pin from a ledger-kept `RecordSigner` (FORMATS §71.36: the pin of an earlier boot with
+/// Makes a pin from a ledger-kept `RecordSigner` (the pin of an earlier boot with
 /// the attestation it was pinned from), checked exactly like `pin_from_attestation`: the document
 /// is re-verified at its own signed timestamp against `roots`; its `user_data` binds
 /// SHA-256(record_public_key) = `record_key_id`; SHA-256(document) = `attestation_sha256`; the
@@ -209,7 +207,7 @@ pub fn pin_from_signer(
     })
 }
 
-/// FORMATS §29 + §34.3: the box signature verifies with a pinned key, and the signing box version
+/// the box signature verifies with a pinned key, and the signing box version
 /// had not been switched off when the file was stored (`file_stored_at` = the file's S3
 /// LastModified; the off time is the S3 stored time of the effective off_switch).
 pub fn verify_stored_box_file<'p, T: BoxSigned + Clone>(
@@ -225,7 +223,7 @@ pub fn verify_stored_box_file<'p, T: BoxSigned + Clone>(
     Ok((file, pin))
 }
 
-/// FORMATS §49.5 (d) and pb-ledger boxrecord.Verify: a box record carries a non-zero `box_pcr0`
+/// (d) and pb-ledger boxrecord.Verify: a box record carries a non-zero `box_pcr0`
 /// equal to the PCR0 its record key was pinned with (from a verified attestation of an activated
 /// box version), and its ML-DSA-65 signature over `BoxRecord::signing_bytes` verifies with that key.
 pub fn verify_box_record<'p>(

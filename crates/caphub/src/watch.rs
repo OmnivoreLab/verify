@@ -14,7 +14,7 @@
 //! - with the KMS part (--ledger-url): each activated version's sealing key, resolved from the
 //!   historic trail days around its activation (S3, or a `--trail-history` directory), whose
 //!   digests are checked by signature only (never fed into the freshness or coverage clocks);
-//!   then W-AWS-15 on the window (FORMATS §71.119).
+//!   then W-AWS-15 on the window.
 //!
 //! Output: one JSON object per alarm on stdout, then one summary object naming what did not run
 //! or ran only in part. Exit: 0 no alarm, 3 alarms, 1 a HALT (an alarm whose action is HALT or
@@ -78,7 +78,7 @@ pub struct OnceArgs {
     #[arg(long)]
     trail_bucket: Option<String>,
     /// With a directory --trail: a second directory mirroring the bucket for the HISTORIC days
-    /// around each activation (sealing-key resolution, FORMATS §71.119; tests and replays). With
+    /// around each activation (sealing-key resolution; tests and replays). With
     /// S3 those days are read from the bucket.
     #[arg(long)]
     trail_history: Option<PathBuf>,
@@ -96,7 +96,7 @@ pub struct OnceArgs {
     now_ms: Option<i64>,
     #[arg(long, default_value_t = 30)]
     timeout_secs: u64,
-    /// Ledger access for W-KMS-1..6 (FORMATS §71.107).
+    /// Ledger access for W-KMS-1..6.
     #[command(flatten)]
     kms: crate::watch_kms::KmsArgs,
 }
@@ -111,7 +111,7 @@ struct WatchConfig {
     deployer_arns: Vec<String>,
     /// CloudTrail delivery slack for the digest freshness and coverage checks.
     digest_slack_ms: i64,
-    /// FORMATS §71.142: reviewed, append-only `{event_id, mapping}` entries; see `apply_approvals`.
+    /// reviewed, append-only `{event_id, mapping}` entries; see `apply_approvals`.
     #[serde(default)]
     approved_event_ids: Vec<ApprovedEvent>,
     /// When this account's trail began (Unix ms): versions activated earlier cannot have their
@@ -123,11 +123,11 @@ struct WatchConfig {
     /// earlier ledger) and are named in not_run as a coverage gap, never passed.
     #[serde(default)]
     ledger_began_ms: Option<i64>,
-    /// FORMATS §71.142 (B), staging only: sealing keys made outside key-admin, pinned by key id
+    /// (B), staging only: sealing keys made outside key-admin, pinned by key id
     /// and the JCS SHA-256 of their policy. Refused on the prod log (key-admin per spec there).
     #[serde(default)]
     sealing_key_pins: Vec<caphub_watch::sealing::SealingPin>,
-    /// Record keys of earlier boots as the ledger keeps them (FORMATS §71.36 RecordSigner), so
+    /// Record keys of earlier boots as the ledger keeps them (`RecordSigner`), so
     /// records of switched-off box versions still in the window verify; each is re-verified
     /// against the Nitro root every run (`watch_kms::historic_pins`).
     #[serde(default)]
@@ -269,7 +269,7 @@ fn box_config_str(v: &serde_json::Value, path: &[&str]) -> Result<String, String
 ///   its PCR0 from build-dev.json of signing-box images run 48596703065 (head 7144b9ab;
 ///   manifest sha256 3ab4cd2f…, aws-door's record copy; measurements-dev.json agrees).
 /// - 0.1.0-dev.9, commit d5c1acc1 → 90b77ce1… (box-config changed in bec5574:
-///   it adds ledger.log_id "pb-ledger-staging", FORMATS §71.146; git show, checked
+///   it adds ledger.log_id "pb-ledger-staging"; git show, checked
 ///   2026-12-11); its PCR0
 ///   from build-dev.json of signing-box images run 48700100715 (head d5c1acc1; manifest sha256
 ///   42a8245b…, matching the run's checksums.txt; measurements-dev.json agrees).
@@ -899,7 +899,7 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
         return Err("watch-config: ledger_began_ms must lie between 1970 and now".into());
     }
     check_approvals(&wc.approved_event_ids)?;
-    // §71.142 (B): sealing_key_pins only for the `dev` log; prod sealing keys come from key-admin.
+    // (B): sealing_key_pins only for the `dev` log; prod sealing keys come from key-admin.
     if !wc.sealing_key_pins.is_empty() && a.log != publog::Log::Dev {
         return Err("watch-config: sealing_key_pins are accepted only with --log dev".into());
     }
@@ -980,7 +980,7 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
     alarms.extend(caphub_watch::rel_checks::from_report(&rep));
     ran.push("W-REL");
 
-    // Historic trail days around each activation (sealing keys, FORMATS §71.119), read once the
+    // Historic trail days around each activation (sealing keys), read once the
     // release log says which versions there are.
     let window = window_days(a, now_ms);
     let plan = sealing_plan(&rep, wc.trail_began_ms, &window, now_ms);
@@ -1016,7 +1016,7 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
     alarms.extend(caphub_watch::aws_events::check(&aws_cfg, &events));
     ran.extend(["W-AWS-1..5", "W-AWS-13"]);
 
-    // Sealing keys (FORMATS §71.119): resolved from the activation-era trail, the historic days
+    // Sealing keys: resolved from the activation-era trail, the historic days
     // checked by digest signature only (never fed into the freshness or coverage clocks), plus
     // the window. Then W-AWS-15 on the window's records.
     let mut not_run: Vec<String> = Vec::new();
@@ -1052,7 +1052,7 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
             &seal_cfg,
         ));
         ran.push("W-AWS-15");
-        // §71.119 amendment: a LIVE version without a resolved sealing key is a coverage gap,
+        // amendment: a LIVE version without a resolved sealing key is a coverage gap,
         // never a pass (exit 2); switched-off ones stay "partial".
         for p in live
             .iter()
@@ -1109,7 +1109,7 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
     let kms_failed = kms.failed;
     alarms.extend(kms.alarms);
     ran.extend(kms_ran(&kms.status));
-    // FORMATS §71.142 approved events: switched-off box versions from the verified release log.
+    // approved events: switched-off box versions from the verified release log.
     let off: BTreeSet<&str> = rep
         .switched_off
         .iter()
@@ -1172,8 +1172,8 @@ fn kms_ran(status: &[String]) -> Vec<&'static str> {
     v
 }
 
-/// One watch-config `approved_event_ids` entry (FORMATS §71.142): the exact CloudTrail eventID
-/// and its triage mapping (deploy, ticket or ruling). A bare string, an unknown field, a
+/// One watch-config `approved_event_ids` entry: the exact CloudTrail eventID
+/// and its triage mapping (deploy, ticket or decision). A bare string, an unknown field, a
 /// malformed id or an empty mapping makes the run CouldNotRun (exit 2), never ignored.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1228,7 +1228,7 @@ struct Approvals {
     stale: Vec<String>,
 }
 
-/// FORMATS §71.142 approved events. A W-AWS alarm about one CloudTrail event (subject exactly
+/// approved events. A W-AWS alarm about one CloudTrail event (subject exactly
 /// `event <eventID>`) whose eventID is in `approved_event_ids` is approved when it is ALARM-class;
 /// when it is HALT-class only if its halt scope is a box version the verified release log has
 /// switched off (`off`), else it still HALTs. Never by principal, ARN pattern or time window; no
@@ -1530,7 +1530,7 @@ mod ledger_began_tests {
     }
 }
 
-/// FORMATS §71.142 approved events.
+/// approved events.
 #[cfg(test)]
 mod approval_tests {
     use super::*;

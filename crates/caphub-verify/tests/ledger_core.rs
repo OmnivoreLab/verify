@@ -1,4 +1,4 @@
-//! Ledger primitives at their boundaries (FORMATS §49.3 domains, P6 padding, P7 leaf sets and
+//! Ledger primitives at their boundaries (domains, P6 padding, P7 leaf sets and
 //! inclusion), beyond pb-ledger's vectors.
 
 use aws_lc_rs::hmac;
@@ -44,7 +44,7 @@ fn spec_formats_49_3_domains_are_the_pinned_constants() {
         tag_key_commitment(&Profile::V49, "tenant:ab", &key),
         sha(&[b"pb-ledger-tagkey-v1", &[0, 9], b"tenant:ab", &key])
     );
-    // The §49 commitment is not the legacy one.
+    // The current commitment is not the legacy one.
     assert_ne!(
         tag_key_commitment(&Profile::V49, "tenant:ab", &key),
         tag_key_commitment(

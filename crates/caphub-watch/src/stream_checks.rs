@@ -1,7 +1,7 @@
-//! Box-record stream checks (ALARMS.md W-LED-1..7; FORMATS §14, §19.8, §30.3, §32.1, §48).
+//! Box-record stream checks (ALARMS.md W-LED-1..7).
 //!
 //! Input: every `box.record` the watcher can read, from **all** streams (a box's `seq` runs across
-//! streams, so gaps can only be judged over the union, §49), in **ledger arrival order** (§19.8 and §48
+//! streams, so gaps can only be judged over the union), in **ledger arrival order** (
 //! judge by arrival, never by box time). Records are reduced to the fields these checks use.
 
 use crate::alarm::{Alarm, AlarmId};
@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What a record says, as far as these checks care.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
-    /// `Startup` (§30).
+    /// `Startup`.
     Startup {
         prev_boot_id: Option<String>,
         prev_last_seq: Option<u64>,

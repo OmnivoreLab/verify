@@ -1,5 +1,5 @@
 //! End-to-end tests over a local store. Test keys are derived at test time from SHA-256 of fixed
-//! labels (FORMATS §61.8): nothing secret-shaped is committed.
+//! labels: nothing secret-shaped is committed.
 
 use std::path::PathBuf;
 
@@ -108,7 +108,7 @@ fn genesis_log(t: &Team, name: &str) -> (LocalStore, Hash32) {
 
 #[test]
 fn genesis_needs_its_own_managers_and_both_robot_roles() {
-    // FORMATS §16, §18.2: staging_runner and watcher_off are required
+    // staging_runner and watcher_off are required
     let t = Team::new();
     for missing in [Role::StagingRunner, Role::WatcherOff] {
         let m: Vec<_> = t
@@ -208,7 +208,7 @@ impl ObjectStore for Racing<'_> {
 
 #[test]
 fn junk_at_the_free_key_moves_the_same_bytes_on() {
-    // §24.6: on 412 with no valid entry landed, the same bytes go to the next free key
+    // on 412 with no valid entry landed, the same bytes go to the next free key
     let t = Team::new();
     let (store, root) = genesis_log(&t, "junk");
     let view = LogView::read(&store, &root).unwrap();
@@ -230,7 +230,7 @@ fn junk_at_the_free_key_moves_the_same_bytes_on() {
 
 #[test]
 fn a_valid_entry_landing_first_needs_a_resign() {
-    // §24.6: re-sign (seq and prev_hash) only if a valid entry landed
+    // re-sign (seq and prev_hash) only if a valid entry landed
     let t = Team::new();
     let (store, root) = genesis_log(&t, "resign");
     let view = LogView::read(&store, &root).unwrap();
@@ -270,7 +270,7 @@ fn a_valid_entry_landing_first_needs_a_resign() {
 
 #[test]
 fn a_key_with_only_delete_markers_is_free() {
-    // §35.1
+    // A marker-only key counts as free.
     let t = Team::new();
     let (store, root) = genesis_log(&t, "marker");
     store
@@ -390,7 +390,7 @@ fn add_signature_refuses_what_readers_would() {
 
 #[test]
 fn keygen_writes_two_private_copies_outside_git() {
-    // §13.8, §61.8
+    // Activation and KMS record rules.
     let d = tmp("keygen");
     let (a, b) = (d.join("engineer-1.key"), d.join("usb-engineer-1.key"));
     let k = keys::keygen("engineer-1", &a, &b).unwrap();
@@ -464,7 +464,7 @@ fn external_signer_output_is_checked() {
     ));
 }
 
-// ---------------------------------------------------------------- pins (FORMATS §49.6–49.8)
+// ---------------------------------------------------------------- pins
 
 #[test]
 fn eip55_vectors_and_anchor_pins() {
@@ -538,7 +538,7 @@ fn root_key_pin_from_raw_or_kms_spki() {
 const ARN1: &str = "arn:aws:kms:eu-central-1:111122223333:key/1111aaaa-0000-0000-0000-000000000001";
 const ARN2: &str = "arn:aws:kms:eu-central-1:111122223333:key/mrk-2222bbbb000000000000000000000002";
 
-/// A box config draft (§71.18) for `log` with this mode A list; `dev` uses a short GOVERNANCE lock.
+/// A box config draft for `log` with this mode A list; `dev` uses a short GOVERNANCE lock.
 fn cfg_draft(log: &str, arns: &[&str]) -> Vec<u8> {
     let lock = if log == "prod" {
         serde_json::json!({"mode": "COMPLIANCE", "years": 10})
@@ -622,7 +622,7 @@ fn release_from_manifests() {
         input(&other_root, None, LogName::Dev).is_err(),
         "built with another trust root"
     );
-    // §71.70: the root value itself (the earlier reading) is refused too.
+    // the root value itself (the earlier reading) is refused too.
     let mut root_value = ms.clone();
     root_value[0].trust_root_sha256 = root.clone();
     assert!(input(&root_value, None, LogName::Dev).is_err());
@@ -956,7 +956,7 @@ fn cli_dev_genesis_to_off_switch() {
 
 #[test]
 fn the_same_content_with_other_signatures_is_already_landed() {
-    // test review #1: never publish one content twice (readers compare signing bytes, §34.2)
+    // test review #1: never publish one content twice (readers compare signing bytes)
     let t = Team::new();
     let (store, root) = genesis_log(&t, "same-content");
     let view = LogView::read(&store, &root).unwrap();
@@ -1005,7 +1005,7 @@ impl ObjectStore for Taken<'_> {
 
 #[test]
 fn junk_never_blocks_publishing_and_key_sets_are_never_rebased() {
-    // §69.5: no retry cap; after each 412 the publisher reads on from the colliding key.
+    // no retry cap; after each 412 the publisher reads on from the colliding key.
     let t = Team::new();
     let (store, root) = genesis_log(&t, "bound");
     let view = LogView::read(&store, &root).unwrap();
@@ -1407,7 +1407,7 @@ fn root_key_pin_needs_the_expected_id() {
     run(&id, "ledger-root-key.dev.json").unwrap();
 }
 
-// ---------------------------------------------------------------- deploy/pcr0-allow (FORMATS §31.3)
+// ---------------------------------------------------------------- deploy/pcr0-allow
 
 #[cfg(unix)]
 #[test]
@@ -1481,7 +1481,7 @@ fn pcr0_allow_scripts() {
     std::fs::remove_file(d.join("fail")).unwrap();
     assert_eq!(signal(), Some(0), "retried");
     assert_eq!(hups(), 2);
-    // §69.10: exit 5 (valid, only no-op junk alarms) is a success: written, signalled.
+    // exit 5 (valid, only no-op junk alarms) is a success: written, signalled.
     assert_eq!(refresh("v5", "5"), Some(0));
     assert_eq!(std::fs::read_to_string(&allow).unwrap(), "v5");
     assert_eq!(signal(), Some(0));
@@ -1634,7 +1634,7 @@ fn same_view(a: &LogView, b: &LogView) {
 
 #[test]
 fn read_on_gives_the_same_view_as_a_fresh_read() {
-    // §69.5: after a 412 the publisher reads on; the view must equal a full re-read.
+    // after a 412 the publisher reads on; the view must equal a full re-read.
     let t = Team::new();
     let (store, root) = genesis_log(&t, "read-on");
     store
@@ -1722,7 +1722,7 @@ fn a_412_with_nothing_there_is_inconsistent_and_our_own_landed_copy_counts() {
 
 #[test]
 fn a_too_early_refusal_tells_signers_what_to_do_if_they_abandon_it() {
-    // §69.9 at the command line.
+    // at the command line.
     let t = Team::new();
     let d = tmp("too-early");
     let (store, root) = genesis_log(&t, "too-early-log");
@@ -1788,7 +1788,7 @@ fn read_on_keeps_an_unchanged_delete_marker_alarm() {
 
 #[test]
 fn a_shared_key_signs_as_its_manager_id_with_as() {
-    // FORMATS §18.2: one key may be one engineer id and one manager id. A signature counts for the
+    // one key may be one engineer id and one manager id. A signature counts for the
     // role of its signer id, so the shape "two personal keys, each engineer-n + manager-n"
     // needs `sign add --key K --as manager-n`. --as is refused for a member not holding the key.
     let d = tmp("sign-as");
@@ -1894,7 +1894,7 @@ fn box_config_is_checked_and_written_canonical() {
         read_box_config(&cfg_draft("dev", &[ARN1]), Dev).is_err(),
         "a hand-written (pretty) file is refused"
     );
-    // §71.17: appended only, oldest first.
+    // appended only, oldest first.
     let two = write_box_config(&cfg_draft("dev", &[ARN1, ARN2]), Dev, Some(&one)).unwrap();
     for (arns, why) in [
         (vec![ARN2], "a key removed"),
@@ -1912,7 +1912,7 @@ fn box_config_is_checked_and_written_canonical() {
             "{why}"
         );
     }
-    // §71.27: prod is COMPLIANCE for at least 10 years.
+    // prod is COMPLIANCE for at least 10 years.
     assert!(write_box_config(&cfg_draft("prod", &[ARN1]), Prod, None).is_ok());
     let edit = |log: &str, f: &dyn Fn(&mut serde_json::Value)| {
         let mut v: serde_json::Value = serde_json::from_slice(&cfg_draft(log, &[ARN1])).unwrap();
@@ -1993,7 +1993,7 @@ fn box_config_is_checked_and_written_canonical() {
         None
     )
     .is_ok());
-    // §71.115: on the `dev` log, COMPLIANCE needs at least 365 days (it was 10 years on every log); GOVERNANCE has no minimum.
+    // on the `dev` log, COMPLIANCE needs at least 365 days (it was 10 years on every log); GOVERNANCE has no minimum.
     assert!(write_box_config(&edit("dev", &lock("COMPLIANCE", Some(1), None)), Dev, None).is_err());
     assert!(write_box_config(
         &edit("dev", &lock("COMPLIANCE", Some(364), None)),
@@ -2291,7 +2291,7 @@ fn anchor_pins_rotate_by_appending_a_deployment() {
     let mut none = p.clone();
     none.deployments.clear();
     assert!(check_anchor_pin(Env::Dev, &none).is_err());
-    // §71.61: chain_id is per deployment; every deployment is checked, not only the first.
+    // chain_id is per deployment; every deployment is checked, not only the first.
     assert!(r.deployments.iter().all(|d| d.chain_id == 80002));
     let mut other_chain = r.clone();
     other_chain.deployments[1].chain_id = 137;
@@ -2420,7 +2420,7 @@ fn cli_writes_the_v029_release_files() {
 
 #[test]
 fn root_key_pins_rotate_by_appending_a_key() {
-    // §71.49 / §71.54: first key from epoch 1, from_epoch strictly increasing, no key twice.
+    // first key from epoch 1, from_epoch strictly increasing, no key twice.
     use crate::pins::{check_root_key_pin, root_key_pin, root_key_rotate, Env};
     let arn = "arn:aws:kms:eu-central-1:111122223333:key/00000000-0000-0000-0000-000000000000";
     let (k1, k2) = (
@@ -2456,7 +2456,7 @@ fn root_key_pins_rotate_by_appending_a_key() {
     );
 }
 
-/// §71.70 with the real values: trust root f1402fc9…59b9 → its committed file hashes to 2e2c65f3…c367,
+/// with the real values: trust root f1402fc9…59b9 → its committed file hashes to 2e2c65f3…c367,
 /// the value ci-repro's EIF manifest (signing-box 1324f2a) carries. The root value itself is refused.
 #[test]
 fn manifest_trust_root_is_the_sha256_of_the_trust_root_file() {
@@ -2472,7 +2472,7 @@ fn manifest_trust_root_is_the_sha256_of_the_trust_root_file() {
     );
 }
 
-/// FORMATS §71.118 (refines §71.115): the writer refuses what box-main refuses. Prod COMPLIANCE needs 3653 days or 10
+/// The writer refuses what box-main refuses. Prod COMPLIANCE needs 3653 days or 10
 /// years (3650 days is short of 10 calendar years); the `dev` log (staging continues it) 365 days or 1 year. Days and
 /// years are compared as given.
 #[test]

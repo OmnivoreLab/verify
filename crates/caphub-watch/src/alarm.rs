@@ -47,7 +47,7 @@ macro_rules! alarm_ids {
 alarm_ids! {
     /// Unmatched KMS use.
     Kms1 => "W-KMS-1", Halt;
-    /// A switch-edge call by the old box (FORMATS §71.154): an Alarm, not a W-KMS-1 HALT.
+    /// A switch-edge call by the old box: an Alarm, not a W-KMS-1 HALT.
     Kms1Edge => "W-KMS-1-EDGE", Alarm;
     /// A duplicate nonce.
     Kms2 => "W-KMS-2", Halt;
@@ -71,7 +71,7 @@ alarm_ids! {
     Aws5 => "W-AWS-5", Alarm;
     /// A trail switched off or changed, or a digest missing.
     Aws9 => "W-AWS-9", Alarm;
-    /// The door role used S3 outside its `sealed/` grant (FORMATS §63.7).
+    /// The door role used S3 outside its `sealed/` grant.
     Aws10 => "W-AWS-10", Halt;
     /// Door-role uploads under `sealed/`: a stray name, or too many for one PCR0 (box-main 3b-1 A-1).
     Aws11 => "W-AWS-11", Alarm;
@@ -79,11 +79,11 @@ alarm_ids! {
     Aws12 => "W-AWS-12", Alarm;
     /// An action the admin guardrails deny, or an unguardable IAM/CloudFormation change.
     Aws13 => "W-AWS-13", Alarm;
-    /// A control change on a sealing key (FORMATS §71.119): grant/policy changes, deletion,
+    /// A control change on a sealing key: grant/policy changes, deletion,
     /// disable or restore; the halt scope (if any) is carried in the alarm.
     Aws15 => "W-AWS-15", Alarm;
     /// A LIVE version whose sealing key could not be resolved (pre-trail or unresolved): a
-    /// coverage gap, never a pass; the watcher exits 2 (FORMATS §71.119 amendment).
+    /// coverage gap, never a pass; the watcher exits 2 (amendment).
     Aws15Uncovered => "W-AWS-15-UNCOVERED", Alarm;
     /// A seq gap or repeat within a boot.
     Led1 => "W-LED-1", Alarm;

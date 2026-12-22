@@ -1,4 +1,4 @@
-//! `caphub canary` (FORMATS §71.128): the canary's fixture secrets go ONCE from the user's Mac
+//! `caphub canary`: the canary's fixture secrets go ONCE from the user's Mac
 //! straight into the staging box, and nowhere else.
 //!
 //! - `keygen` makes the canary identity key (ES256, P-256) on this machine: a 0600 key file and
@@ -11,7 +11,7 @@
 //!   2. reads the secret (and the OKX passphrase) from the terminal with echo off; there is no
 //!      flag, environment variable or file for it, and a terminal that would echo is refused;
 //!   3. signs a `ConnectKey{intake: pasted}` statement with the canary key as a synthetic WebAuthn
-//!      assertion (box-rulebook-d9's §71.127 proposal: rpIdHash = SHA-256(keys_host), flags UP|UV,
+//!      assertion (as proposed for box rule books: rpIdHash = SHA-256(keys_host), flags UP|UV,
 //!      signCount 0, credential_id = the identity's 32 bytes, user_handle null);
 //!   4. POSTs `SubmitStatement` once to `/v1/statements` over TLS whose server key must be the
 //!      attested one (the handshake fails before any byte is sent otherwise), then wipes it.
@@ -40,7 +40,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 const EXIT_REFUSED: u8 = 1;
 const EXIT_ERROR: u8 = 2;
-/// The staging keys host (§71.128: the canary connects to the staging box).
+/// The staging keys host (the canary connects to the staging box).
 const STAGING_KEYS_HOST: &str = "keys-staging.caphub.app";
 /// Longest secret or passphrase read from the terminal.
 const MAX_SECRET: usize = 4096;
@@ -77,8 +77,8 @@ pub enum CanaryExchange {
     Okx,
 }
 
-/// FORMATS §71.140: the canary key's role, exactly as the box stores it. G must stay Active (the
-/// positive floor); W, X and N must be refused. Uppercase only, as FORMATS spells them.
+/// the canary key's role, exactly as the box stores it. G must stay Active (the
+/// positive floor); W, X and N must be refused. Uppercase only, as the format spells them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum RoleArg {
     #[value(name = "G")]
@@ -144,7 +144,7 @@ pub struct ConnectArgs {
     /// The exchange's API key id (an identifier, not a secret).
     #[arg(long)]
     exchange_key_id: String,
-    /// The key's canary role (FORMATS §71.140), signed into the ConnectKey: G must stay Active,
+    /// The key's canary role, signed into the ConnectKey: G must stay Active,
     /// W/X/N must be refused. Required: this CLI never sends a role-less (W/X/N by default) connect.
     #[arg(long, value_enum, ignore_case = false)]
     role: RoleArg,

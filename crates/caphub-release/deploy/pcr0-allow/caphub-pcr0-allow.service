@@ -1,6 +1,6 @@
-# FORMATS §31.3: pb-ledger's PCR0 allow-list from the verified release log (one run, unprivileged).
+# pb-ledger's PCR0 allow-list from the verified release log (one run, unprivileged).
 [Unit]
-Description=Refresh pb-ledger's PCR0 allow-list from the release log (FORMATS 31)
+Description=Refresh pb-ledger's PCR0 allow-list from the release log
 After=network-online.target
 Wants=network-online.target
 

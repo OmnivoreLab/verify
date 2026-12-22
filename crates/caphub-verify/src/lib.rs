@@ -1,5 +1,5 @@
-//! `caphub verify`: independent checks anyone can run without us (SPEC "Release flow",
-//! "Watchers", "Proof Ledger"). Shared formats come from `pb-formats`; release-log rules from
+//! `caphub verify`: independent checks anyone can run without us: the release
+//! log, the live box and the proof ledger. Shared formats come from `pb-formats`; release-log rules from
 //! `pb-releaselog` (the same code the box runs).
 
 pub mod attestation;

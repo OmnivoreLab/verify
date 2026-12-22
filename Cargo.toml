@@ -14,7 +14,7 @@ rust-version = "1.94"
 [workspace.dependencies]
 # Shared contracts. Members use `pb-formats = { workspace = true }`.
 # Canonical source is the public signing-box repository. Local builds: scripts/cargo.sh has git rewrite
-# this URL to the read-only mount of /workspace/signing-box (same rev, no GitHub credentials inside builds).
+# this URL to a read-only signing-box checkout next to this repository (same rev, no GitHub credentials inside builds).
 # pb-formats and pb-releaselog both come from signing-box at one rev (one source, so one pb-formats
 # crate in the graph); move both lines together when the rev changes.
 pb-formats = { git = "https://github.com/OmnivoreLab/signing-box", rev = "85bee12ba1ea7926fe008c058bcbd821bf0f6a61", version = "0.1.0" }
@@ -38,7 +38,7 @@ sha2 = "0.10"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 rustls-native-certs = "=0.8.5"
 time = { version = "0.3", features = ["parsing"] }
-# EIP-55 address checksums (keccak-256) for ledger-anchor pins (FORMATS §49.8).
+# EIP-55 address checksums (keccak-256) for ledger-anchor pins.
 sha3 = "=0.10.8"
 # Wipes key seeds from memory after use.
 zeroize = "=1.9.2"

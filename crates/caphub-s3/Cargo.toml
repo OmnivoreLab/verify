@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The release-log bucket as every caphub tool reads and writes it: the shared listing and checksum rules (FORMATS §24, §34, §35) and a small S3 client (SigV4, HTTPS only) producing pb-releaselog StoredEntry values."
+description = "The release-log bucket as every caphub tool reads and writes it: the shared listing and checksum rules and a small S3 client (SigV4, HTTPS only) producing pb-releaselog StoredEntry values."
 
 [dependencies]
 pb-formats = { workspace = true }

@@ -1,5 +1,5 @@
 //! The public release logs built into caphub, and an anonymous fetch of one into a local mirror
-//! (FORMATS §69: `index.json` + `entries/`), so plain `caphub verify` needs no `--mirror`.
+//! (`index.json` + `entries/`), so plain `caphub verify` needs no `--mirror`.
 //!
 //! Anonymous on purpose: no AWS credentials are read or sent. ListObjectVersions is not public, so
 //! the index is built from each entry's GET (Last-Modified, x-amz-checksum-sha256/-type) for

@@ -1,4 +1,4 @@
-//! `verify rebuild` comparison (FORMATS §46.4–46.5): a build manifest must match the release entry
+//! `verify rebuild` comparison: a build manifest must match the release entry
 //! on image, log, commit, trust_root_sha256, input_fingerprint, docker_image_id and pcrs.
 
 use caphub_verify::rebuild::compare;
@@ -58,7 +58,7 @@ fn manifest() -> BuildManifest {
             version: "x".into(),
             sha256: Hash32::of(b"any"),
         }],
-        // FORMATS §71.18: bound by PCR0 through the baked config; not compared by verify rebuild.
+        // bound by PCR0 through the baked config; not compared by verify rebuild.
         box_config_sha256: Hash32::of(b"box config"),
         rulebook_mode_a_kms_arns: vec![format!(
             "arn:aws:kms:eu-west-1:111111111111:key/{}",

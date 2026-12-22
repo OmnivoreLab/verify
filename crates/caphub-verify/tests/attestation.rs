@@ -1,5 +1,5 @@
-//! `caphub verify box` attestation checks. Rules: SPEC "Checks the box runs" 1 (no all-zero
-//! fingerprint), "Watchers: Live box"; FORMATS §10 (attestation).
+//! `caphub verify box` attestation checks. An all-zero
+//! fingerprint is refused; the live box must run an approved release.
 #![allow(dead_code, unused_imports)]
 
 use aws_lc_rs::rand::SystemRandom;
@@ -328,7 +328,7 @@ fn spec_formats_10_embedded_aws_nitro_root_matches_published_fingerprint() {
     );
 }
 
-// ---------- check time, nonce binding, PCR indices (FORMATS §10, §25.2) ----------
+// ---------- check time, nonce binding, PCR indices ----------
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 
@@ -496,17 +496,17 @@ fn spec_formats_10_any_pinned_root_may_anchor_the_chain() {
     assert!(r.is_ok(), "{r:?}");
 }
 
-// ---------- FORMATS §25.1: shared vectors, same verdict as box-attest-seal's verifier ----------
+// ---------- shared vectors, same verdict as box-attest-seal's verifier ----------
 
 #[test]
 fn spec_formats_25_1_shared_vectors_same_verdicts() {
     use caphub_verify::attestation::{verify_document, CheckTime};
-    // pb-formats vectors/attestation.vectors.json at contracts-v0.13 (FORMATS §28.4), copied byte for byte.
+    // pb-formats vectors/attestation.vectors.json at contracts-v0.13, copied byte for byte.
     let v: serde_json::Value =
         serde_json::from_str(pb_formats::vectors::ATTESTATION_VECTORS).unwrap();
     let cases = v["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 18);
-    // FORMATS §28.4: 3 accept, 15 refuse.
+    // 3 accept, 15 refuse.
     assert_eq!(cases.iter().filter(|c| c["expect"] == "accept").count(), 3);
     for c in cases {
         let name = c["name"].as_str().unwrap();
