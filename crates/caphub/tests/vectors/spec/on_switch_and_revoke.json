@@ -26,12 +26,14 @@
         "applied"
       ]
     ],
+    "equivocations": [],
     "paused_at": null
   },
-  "format": "release-log scenarios (contracts-v0.10)",
+  "format": "release-log scenarios (contracts-v0.21)",
   "name": "on_switch_and_revoke",
   "objects": [
     {
+      "checksum": "ok",
       "delete_marker": false,
       "fetchable": true,
       "key": "entries/000000000001.json",
@@ -41,6 +43,7 @@
       ]
     },
     {
+      "checksum": "ok",
       "delete_marker": false,
       "fetchable": true,
       "key": "entries/000000000002.json",
@@ -50,6 +53,7 @@
       ]
     },
     {
+      "checksum": "ok",
       "delete_marker": false,
       "fetchable": true,
       "key": "entries/000000000003.json",
@@ -59,6 +63,7 @@
       ]
     },
     {
+      "checksum": "ok",
       "delete_marker": false,
       "fetchable": true,
       "key": "entries/000000000004.json",
@@ -68,6 +73,7 @@
       ]
     },
     {
+      "checksum": "ok",
       "delete_marker": false,
       "fetchable": true,
       "key": "entries/000000000005.json",
@@ -77,6 +83,7 @@
       ]
     },
     {
+      "checksum": "ok",
       "delete_marker": false,
       "fetchable": true,
       "key": "entries/000000000006.json",

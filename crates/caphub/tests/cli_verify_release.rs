@@ -1,6 +1,7 @@
 //! End-to-end: `caphub verify release` over a signed mirror on disk. Exit codes: 0 verified,
-//! 1 refused (stop), 2 could not run, 3 chain OK with alarms. The release flow.
-//!
+//! 1 refused (stop), 2 could not run, 3 chain OK with alarms.
+
+mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -71,6 +72,8 @@ fn mirror(name: &str) -> (PathBuf, String) {
         images: vec![],
         pcrs: None,
         build_record: None,
+        box_config_sha256: None,
+        box_main: None,
     };
     let mut e2 = LogEntry {
         v: 1,
@@ -325,6 +328,134 @@ fn spec_formats_69_10_cli_entry_without_checksum_is_a_no_op_alarm_exits_5() {
             out.contains("release log OK: 1 valid entries in 2 keys"),
             "{out}"
         );
+        // Junk changes nothing: still usable, whatever the exit code.
+        assert_eq!(usable(&out), ["yes"], "{out}");
     }
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The answer of each "usable:" line ("yes" or "NO").
+fn usable(out: &str) -> Vec<&str> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("usable: "))
+        .map(|l| l.split(',').next().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_last_line_says_whether_tools_may_act_on_the_log() {
+    let d = std::env::temp_dir().join(format!("caphub-cli-usable-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    // One key signed an entry this build cannot read: the log goes on, but nothing may act on it.
+    let one = common::devroot::mirror_later_format(&d.join("one"), &["engineer-1"]);
+    let (code, out) = verify(&d.join("one"), &one);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("usable: NO, a signed entry cannot be read and is not settled\n"),
+        "{out}"
+    );
+    assert_eq!(usable(&out), ["NO"], "{out}");
+    // A key after a gap: what is missing may be an off switch.
+    let (far, root) = mirror("far");
+    let index = far.join("index.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    let mut row = v[0].clone();
+    row["key"] = "entries/999999999999.json".into();
+    std::fs::copy(
+        far.join("entries/000000000001.json"),
+        far.join("entries/999999999999.json"),
+    )
+    .unwrap();
+    v.as_array_mut().unwrap().push(row);
+    std::fs::write(&index, serde_json::to_vec(&v).unwrap()).unwrap();
+    let (code, out) = verify(&far, &root);
+    assert!(code != 0 && usable(&out) == ["NO"], "{code} {out}");
+    assert!(
+        out.contains("usable: NO, an entry is missing before the last one\n"),
+        "{out}"
+    );
+    std::fs::remove_dir_all(far).unwrap();
+    // Two keys did: this build is too old, and says nothing that could be taken for a yes.
+    let two = common::devroot::mirror_later_format(&d.join("two"), &["engineer-1", "engineer-2"]);
+    let (code, out) = verify(&d.join("two"), &two);
+    assert_eq!((code, usable(&out).len()), (6, 0), "{out}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn verify_release_names_each_integration_in_force() {
+    use common::devroot::{integration, signed_log, T0};
+    use pb_formats::common::Exchange;
+    let dir = std::env::temp_dir().join(format!("caphub-cli-integrations-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let published = |exchange, hosts: &[&str]| {
+        let body = EntryBody::Integration {
+            integration: integration(exchange, hosts),
+        };
+        (body, vec!["engineer-1", "engineer-2"], T0)
+    };
+    let passed = |release_seq| {
+        let body = EntryBody::StagingPassed {
+            release_seq,
+            report_sha256: Hash32::of(b"report"),
+        };
+        (body, vec!["staging-runner"], T0)
+    };
+    let activated = |integration_seq, fast_lane: bool, at| {
+        let mut signers = vec!["manager-1", "manager-2"];
+        if fast_lane {
+            signers.extend(["engineer-1", "engineer-2"]);
+        }
+        let body = EntryBody::IntegrationActivation {
+            integration_seq,
+            fast_lane,
+            reason: fast_lane.then(|| "the exchange moved".to_string()),
+        };
+        (body, signers, at)
+    };
+    let root = signed_log(
+        &dir,
+        vec![
+            published(Exchange::Okx, &["api.okx.example"]),
+            published(
+                Exchange::Bybit,
+                &["api.bybit.example", "api.eu.bybit.example"],
+            ),
+            // Never activated, so never named.
+            published(Exchange::Deribit, &["api.deribit.example"]),
+            passed(2),
+            passed(3),
+            activated(3, true, T0),
+            activated(2, false, T0 + 15 * common::devroot::DAY),
+        ],
+    );
+    let (code, out) = verify(&dir, &root);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.starts_with("release log OK: 8 valid entries in 8 keys, head "),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "\nactivated: none\n\
+             integration bybit: entry 3, activated at seq 7 (fast lane), hosts api.bybit.example, api.eu.bybit.example\n\
+             integration okx: entry 2, activated at seq 8, hosts api.okx.example\n\
+             usable: yes, log "
+        ) && out.ends_with(", settled at seq 8\n"),
+        "{out}"
+    );
+    let (code, out) = run(&[
+        "verify",
+        "release",
+        "--mirror",
+        dir.to_str().unwrap(),
+        "--trust-root",
+        &root,
+        "--json",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["integrations"]["bybit"][0]["integration_seq"], 3);
+    assert_eq!(v["integrations"].as_object().unwrap().len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
 }

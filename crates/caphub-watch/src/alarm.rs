@@ -103,6 +103,8 @@ alarm_ids! {
     Led8 => "W-LED-8", Alarm;
     /// An unpinned record key, or a second TLS SPKI for a PCR0.
     Led9 => "W-LED-9", Alarm;
+    /// A box record refuted by the signed epoch roots, an unreadable claim, or a broken anchor-hash chain.
+    Led12 => "W-LED-12", Alarm;
     /// A leaf tag in more than one epoch.
     Led13 => "W-LED-13", Alarm;
     /// Release log: a gap, a duplicate, or a bad signature.
@@ -115,6 +117,17 @@ alarm_ids! {
     Rel4 => "W-REL-4", High;
     /// Another no-op (`NoSuchRelease`, PCR mismatch, malformed scope, bad key set).
     Rel5 => "W-REL-5", Alarm;
+    /// A `dev_passed` that is not all green: failed, skipped or not-run tests.
+    Rel6 => "W-REL-6", Alarm;
+    /// A malformed `dev_passed`.
+    Rel7 => "W-REL-7", Alarm;
+    /// The live box release's signed box config fails the box-config rule:
+    /// off the dev-only log, aws.roots_pem other than exactly Amazon Root CA 1-4, a non-AWS attestation
+    /// root, or any other refusal of pb-releaselog's shared rule.
+    Rel8 => "W-REL-8", Alarm;
+    /// The next log entry is signed by a key in force but this watcher cannot read it: a newer format of
+    /// a one-signature kind (update the watcher), or a misused key (investigate). Never junk.
+    Rel9 => "W-REL-9", Alarm;
     /// A stray or extra file under `sealed/<pcr0>/`.
     Box2 => "W-BOX-2", Alarm;
 }

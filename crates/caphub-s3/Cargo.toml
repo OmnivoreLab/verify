@@ -23,6 +23,7 @@ aws-sigv4 = { version = "1", default-features = false, features = ["sign-http", 
 aws-credential-types = { version = "1", default-features = false }
 aws-smithy-runtime-api = { version = "1", default-features = false, features = ["client"] }
 # Blocking HTTPS over the workspace's rustls + aws-lc-rs (no ring).
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+# ~3.6: http_agent uses ureq::unversioned, whose API may change in a minor version.
+ureq = { version = "~3.6.0", default-features = false, features = ["rustls-no-provider"] }
 # ListObjectVersions XML (event reader; no DTD or entity expansion).
 quick-xml = { version = "0.41", default-features = false }

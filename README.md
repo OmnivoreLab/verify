@@ -43,7 +43,8 @@ local copy of the log instead of fetching), `--cache-dir <dir>`, `--host <name>`
 `--timeout-secs <n>` (default 30).
 
 Exit codes: 0 verified, 1 refused, 2 could not run, 3 alarm or gap, 5 OK with only no-op alarms
-(junk objects any uploader could write).
+(junk objects any uploader could write), 6 this caphub is too old: the release log holds a validly
+signed entry it cannot read, so it knows nothing after it. Only 0 is a pass for a script.
 
 ### Subcommands
 

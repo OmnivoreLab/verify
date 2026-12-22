@@ -177,7 +177,10 @@ fn write_download_of(d: &Path, key: &PqdsaKeyPair, events: &[Value]) {
             kms_key_arn: "arn".into(),
         }],
     };
-    std::fs::write(d.join("pin.json"), serde_json::to_vec(&pin).unwrap()).unwrap();
+    // l.538: canonical LedgerRootKeyPin bytes plus exactly one "\n".
+    let mut pin_file = pb_formats::canonical::canonical_bytes(&pin).unwrap();
+    pin_file.push(b'\n');
+    std::fs::write(d.join("pin.json"), pin_file).unwrap();
 }
 
 fn tmp(name: &str) -> PathBuf {
@@ -189,9 +192,12 @@ fn tmp(name: &str) -> PathBuf {
 
 /// Runs `caphub verify stream` on `d` with `args` after `--dir <d>`. No invocation may exit 0
 /// while the on-chain anchor is not read, so every run here asserts it.
-fn run_args(d: &Path, args: &[&str]) -> (i32, String) {
+fn run_args(d: &Path, args: &[&str], box_config: Option<&Path>) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_caphub"));
     c.args(["verify", "stream", "--dir"]).arg(d).args(args);
+    if let Some(p) = box_config {
+        c.arg("--box-config").arg(p);
+    }
     let o = c.output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
     let code = o.status.code().unwrap();
@@ -209,6 +215,7 @@ fn run(d: &Path, pin: &Path) -> (i32, String) {
             "--root-key-pin-file",
             pin.to_str().unwrap(),
         ],
+        None,
     )
 }
 
@@ -314,6 +321,43 @@ fn spec_formats_49_cli_unusable_download_exits_2() {
     std::fs::remove_file(d.join("tag-key.json")).unwrap();
     assert_eq!(run(&d, &d.join("pin.json")).0, 2);
     assert_eq!(run(&d, &d.join("no-such-pin.json")).0, 2);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// l.538: the pin file is the canonical bytes plus exactly one "\n". The written file is
+/// accepted (anchor); without its newline, with two, with CRLF or with a space it is refused,
+/// exit 2, saying why.
+#[test]
+fn formats_l538_pin_file_bytes_are_exact() {
+    let d = tmp("pinbytes");
+    let key = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    write_download(&d, &key);
+    let good = std::fs::read(d.join("pin.json")).unwrap();
+    // Exit 3 = verified with the dev-only file pin reported as a gap (this file's header).
+    assert_eq!(
+        run(&d, &d.join("pin.json")).0,
+        3,
+        "the exact file is accepted"
+    );
+    let body = &good[..good.len() - 1];
+    let spaced = String::from_utf8(body.to_vec())
+        .unwrap()
+        .replacen(':', ": ", 1);
+    for (why, bytes) in [
+        ("no trailing newline", body.to_vec()),
+        ("more than one trailing newline", [body, b"\n\n"].concat()),
+        ("CRLF", [body, b"\r\n"].concat()),
+        (
+            "not the canonical bytes",
+            [spaced.as_bytes(), b"\n"].concat(),
+        ),
+    ] {
+        let p = d.join("bad-pin.json");
+        std::fs::write(&p, &bytes).unwrap();
+        let (code, out) = run(&d, &p);
+        assert_eq!(code, 2, "{why}: {out}");
+        assert!(out.contains(why), "{why}: {out}");
+    }
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -452,7 +496,7 @@ fn spec_formats_49_cli_profile_flag_and_unusable_inputs() {
     let d = tmp("profile");
     let key = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
     write_download(&d, &key);
-    // A current-profile download checked with the legacy formulas is refused (the flag really switches).
+    // A current-format download checked with the legacy formulas is refused (the flag really switches).
     let pin = d.join("pin.json");
     let (code, out) = run_args(
         &d,
@@ -464,6 +508,7 @@ fn spec_formats_49_cli_profile_flag_and_unusable_inputs() {
             "--legacy-leaf-domain",
             "pb-ledger-leaf",
         ],
+        None,
     );
     assert_eq!(code, 1, "{out}");
     // A symlinked page, and a pin that is not a LedgerRootKeyPin.
@@ -841,7 +886,7 @@ fn spec_formats_49_6_env_without_a_built_in_root_key_exits_2_nothing_verified() 
     let key = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
     write_download(&d, &key);
     for env in ["prod", "dev"] {
-        let (code, out) = run_args(&d, &["--stream", STREAM, "--env", env]);
+        let (code, out) = run_args(&d, &["--stream", STREAM, "--env", env], None);
         assert_eq!(code, 2, "{env}: {out}");
         assert!(
             out.contains(&format!(
@@ -872,7 +917,7 @@ fn spec_formats_49_6_env_without_a_built_in_root_key_exits_2_nothing_verified() 
         vec!["--stream", STREAM, "--env", "staging"],
         vec!["--stream", STREAM, "--root-key-pin", pin],
     ] {
-        let (code, out) = run_args(&d, &args);
+        let (code, out) = run_args(&d, &args, None);
         assert_eq!(code, 2, "{args:?}: {out}");
         assert!(!out.contains("chain-consistent"), "{args:?}: {out}");
     }
@@ -932,6 +977,7 @@ fn spec_formats_49_cli_download_of_another_stream_is_refused() {
                 "--root-key-pin-file",
                 pin.to_str().unwrap(),
             ],
+            None,
         );
         assert_eq!(code, 1, "{expected}: {out}");
         assert!(
@@ -1000,9 +1046,9 @@ fn spec_formats_49_cli_unknown_served_fields_are_refused_anchor_block_is_not_tru
     std::fs::remove_dir_all(d).unwrap();
 }
 
-// ---------- R3 (d): box records signed by an attested, activated box version ----------
+// ---------- R3 (d): box records signed by an attested, activated box version (root) ----------
 
-use common::fixtures::{PCR, T_ACTIVATED};
+use common::devroot::{dev_box_config, mirror_cfg, nsm, PCR, T_ACTIVATED};
 use pb_formats::record::BoxRecord;
 
 /// A box record (a Startup) for TENANT at `box_pcr0`, naming `key_id` as its record key and signed
@@ -1022,6 +1068,221 @@ fn signed_box_record(signer: &PqdsaKeyPair, key_id: &Hash32, box_pcr0: &str) -> 
     sig.truncate(n);
     r.sig = B64u::encode(&sig);
     serde_json::to_value(&r).unwrap()
+}
+
+/// A download holding `record` as seq 2; a THROWAWAY root at `d/root.pem` and its box config at
+/// `d/box-config.json`; a release-log mirror at `d/log` activating `log_pcr` in a release
+/// naming that config; a stored attestation (PCR0 = PCR) under the throwaway root pinning
+/// `record_key` at `d/att.json`. Returns the trust root. A test log is never the dev-only log, so
+/// the CLI never pins under that root: the pin-dependent checks (signature, PCR0,
+/// switched-off gap) are covered in caphub-verify, not here.
+fn box_setup(d: &Path, record_key: &PqdsaKeyPair, record: &Value, log_pcr: &str) -> String {
+    let key = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    write_download_of(
+        d,
+        &key,
+        &[
+            tag_key_ev(),
+            box_ev(record),
+            ev("rulebook.version", json!({"n": 3})),
+        ],
+    );
+    let n = nsm(d);
+    let (root, bc) = mirror_cfg(&d.join("log"), log_pcr, true, None, None, |r| {
+        dev_box_config(d, r)
+    });
+    std::fs::write(d.join("box-config.json"), &bc).unwrap();
+    let resp = n.response_with(
+        &[1u8; 32],
+        &Hash32::of(b"tls"),
+        T_ACTIVATED as u64,
+        record_key.public_key().as_ref(),
+    );
+    std::fs::write(d.join("att.json"), serde_json::to_vec(&resp).unwrap()).unwrap();
+    root
+}
+
+fn run_box_with(d: &Path, root: &str, box_config: Option<&Path>) -> (i32, String) {
+    let (pin, att, log) = (d.join("pin.json"), d.join("att.json"), d.join("log"));
+    run_args(
+        d,
+        &[
+            "--stream",
+            STREAM,
+            "--root-key-pin-file",
+            pin.to_str().unwrap(),
+            "--attestation",
+            att.to_str().unwrap(),
+            "--mirror",
+            log.to_str().unwrap(),
+            "--trust-root",
+            root,
+        ],
+        box_config,
+    )
+}
+
+/// `--attestation` without `--box-config`: the AWS root.
+fn run_box(d: &Path, root: &str) -> (i32, String) {
+    run_box_with(d, root, None)
+}
+
+#[test]
+fn spec_formats_71_193_d_cli_dev_root_box_config_off_the_devonly_log_exits_1() {
+    let d = tmp("box-signed");
+    let k = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    let pcr = hex::encode(PCR);
+    let rec = signed_box_record(&k, &Hash32::of(k.public_key().as_ref()), &pcr);
+    let root = box_setup(&d, &k, &rec, &pcr);
+    // The activated release names this config, but its non-AWS root is refused on a test log.
+    let (code, out) = run_box_with(&d, &root, Some(&d.join("box-config.json")));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("REFUSED: attestation root") && out.contains("box config refused"),
+        "{out}"
+    );
+    assert!(!out.contains("signature and PCR0 verified"), "{out}");
+    assert!(!out.contains("NOT AWS"), "{out}");
+    // Without --box-config: the AWS root pins nothing, so the signed record is not pinned.
+    let (code, out) = run_box(&d, &root);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("REFUSED: seq 2:")
+            && out.contains("is not pinned from a verified attestation"),
+        "{out}"
+    );
+    assert!(!out.contains("signature and PCR0 verified"), "{out}");
+    // Without --attestation the same download names the box check as not done.
+    let (code, out) = run(&d, &d.join("pin.json"));
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("NOT CHECKED: 1 box record(s): box signature and PCR0 pin (d)"),
+        "{out}"
+    );
+    assert!(!out.contains("signature and PCR0 verified"), "{out}");
+    // --attestation needs --mirror and --trust-root (clap).
+    let (pin, att) = (d.join("pin.json"), d.join("att.json"));
+    let (code, out) = run_args(
+        &d,
+        &[
+            "--stream",
+            STREAM,
+            "--root-key-pin-file",
+            pin.to_str().unwrap(),
+            "--attestation",
+            att.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 2, "{out}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn spec_formats_49_5_d_cli_box_record_refusals_exit_1() {
+    let pcr = hex::encode(PCR);
+    let k = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    let kid = Hash32::of(k.public_key().as_ref());
+    let other = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    let other_id = Hash32::of(other.public_key().as_ref());
+    let mut not_a_box_record = signed_box_record(&k, &kid, &pcr);
+    not_a_box_record.as_object_mut().unwrap().remove("body");
+    // Only the cases that need no pin: the CLI never pins under a throwaway root. The
+    // wrong-signature, changed-record and PCR0-mismatch refusals need a pin; caphub-verify owns them.
+    let cases: [(&str, Value, &str, &str); 2] = [
+        // Validly signed by a key no attestation pinned.
+        (
+            "unpinned record key",
+            signed_box_record(&other, &other_id, &pcr),
+            &pcr,
+            "is not pinned from a verified attestation",
+        ),
+        // The attested PCR0 was never activated: the attestation pins nothing.
+        (
+            "attested version not activated",
+            signed_box_record(&k, &kid, &pcr),
+            &"6c".repeat(48),
+            "is not pinned from a verified attestation",
+        ),
+    ];
+    for (name, rec, log_pcr, want) in cases {
+        let d = tmp("box-refused");
+        let root = box_setup(&d, &k, &rec, log_pcr);
+        let (code, out) = run_box(&d, &root);
+        assert_eq!(code, 1, "{name}: {out}");
+        assert!(
+            out.contains("REFUSED: seq 2:") && out.contains(want),
+            "{name}: {out}"
+        );
+        assert!(!out.contains("chain-consistent"), "{name}: {out}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    // Not a BoxRecord at all: refused by the stream check (F1) before any pin is looked at.
+    let d = tmp("box-refused-shape");
+    let root = box_setup(&d, &k, &not_a_box_record, &pcr);
+    let (code, out) = run_box(&d, &root);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(&format!(
+            "REFUSED: stream {STREAM}: seq 2: box record envelope: record is not a valid BoxRecord"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("chain-consistent"), "{out}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Runs `box_setup` + `run_box` for `rec` (pinned key `k`, log PCR0 = PCR) and expects a stream
+/// refusal of seq 2's envelope naming `want`.
+fn assert_box_envelope_refused(name: &str, k: &PqdsaKeyPair, rec: &Value, want: &str) {
+    let d = tmp("box-envelope-refused");
+    let root = box_setup(&d, k, rec, &hex::encode(PCR));
+    let (code, out) = run_box(&d, &root);
+    assert_eq!(code, 1, "{name}: {out}");
+    assert!(
+        out.contains(&format!(
+            "REFUSED: stream {STREAM}: seq 2: box record envelope: {want}"
+        )),
+        "{name}: {out}"
+    );
+    assert!(!out.contains("chain-consistent"), "{name}: {out}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn spec_formats_49_5_cli_signed_box_record_with_a_dropped_null_is_refused() {
+    // F1: the same signed record with `"identity": null` dropped, under a recomputed record_hash
+    // and event_id. It parses to the same BoxRecord (so the same signing bytes, and the box
+    // signature verifies for it); with --attestation it must still be refused, by its encoding.
+    let k = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    let rec = signed_box_record(&k, &Hash32::of(k.public_key().as_ref()), &hex::encode(PCR));
+    let mut stripped = rec.clone();
+    stripped.as_object_mut().unwrap().remove("identity");
+    let (a, b): (BoxRecord, BoxRecord) = (
+        serde_json::from_value(rec.clone()).unwrap(),
+        serde_json::from_value(stripped.clone()).unwrap(),
+    );
+    assert_eq!(a, b);
+    assert_eq!(a.signing_bytes().unwrap(), b.signing_bytes().unwrap());
+    assert_ne!(
+        box_ev(&rec)["payload"]["record_hash"],
+        box_ev(&stripped)["payload"]["record_hash"]
+    );
+    assert_box_envelope_refused(
+        "identity null dropped",
+        &k,
+        &stripped,
+        "record is not the canonical encoding of its BoxRecord",
+    );
+    // The tenant stream needs record.tenant, so a dropped tenant is a placement fault instead.
+    let mut no_tenant = rec.clone();
+    no_tenant.as_object_mut().unwrap().remove("tenant");
+    let d = tmp("box-no-tenant");
+    let root = box_setup(&d, &k, &no_tenant, &hex::encode(PCR));
+    let (code, out) = run_box(&d, &root);
+    assert_eq!(code, 1, "{out}");
+    assert!(!out.contains("chain-consistent"), "{out}");
+    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -1098,4 +1359,51 @@ fn spec_formats_49_5_cli_box_envelope_not_derived_from_the_record_exits_1() {
         );
         std::fs::remove_dir_all(d).unwrap();
     }
+}
+
+/// A run with `--root-key-pin-file` names the file's exact
+/// bytes first and last, on stdout and stderr, whether it passes or is refused; a run with a
+/// built-in pin (`--env`) never prints it.
+#[test]
+fn formats_71_185_pin_file_is_named_first_and_last() {
+    use sha2::{Digest, Sha256};
+    let d = tmp("pin-line");
+    let key = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    write_download(&d, &key);
+    let pin = d.join("pin.json");
+    let want = format!(
+        "pin: FILE {}, not the built-in pin",
+        hex::encode(Sha256::digest(std::fs::read(&pin).unwrap()))
+    );
+    let streams = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_caphub"))
+            .args(["verify", "stream", "--dir"])
+            .arg(&d)
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let p = pin.to_str().unwrap();
+    // A passing run (3: the pin file is a gap) and a refused one (another stream: 1).
+    for (stream, want_code) in [(STREAM, 3), ("tenant:other", 1)] {
+        let (code, out, err) = streams(&["--stream", stream, "--root-key-pin-file", p]);
+        assert_eq!(code, want_code, "{stream}: {out}{err}");
+        for s in [&out, &err] {
+            assert_eq!(s.lines().next(), Some(want.as_str()), "{stream} first: {s}");
+            assert_eq!(s.lines().last(), Some(want.as_str()), "{stream} last: {s}");
+        }
+    }
+    // A built-in pin: no FILE line (this build has none, so it stops before verifying).
+    let (code, out, err) = streams(&["--stream", STREAM, "--env", "dev"]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        !out.contains("pin: FILE") && !err.contains("pin: FILE"),
+        "{out}{err}"
+    );
+    std::fs::remove_dir_all(d).unwrap();
 }

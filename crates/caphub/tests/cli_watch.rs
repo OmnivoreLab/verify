@@ -582,8 +582,8 @@ fn a_missing_or_replaced_historic_log_alarms_and_a_future_trail_start_is_refused
             .any(|a| a["id"] == "W-AWS-9" && a["detail"].to_string().contains(what))
     };
     assert!(alarm("SHA-256 differs"), "{lines:?}");
-    // 79b3bef4 is live and its evidence is gone: a coverage gap, never a pass (the
-    // amendment, positive case; the run cannot exit 0 or 3).
+    // 79b3bef4 is live and its evidence is gone: a coverage gap, never a pass (positive
+    // case; the run cannot exit 0 or 3).
     assert!(
         lines
             .iter()
@@ -777,4 +777,316 @@ fn approved_event_ids_need_an_id_and_a_mapping() {
         assert_eq!(code, 2, "{bad}: {err}");
     }
     std::fs::remove_dir_all(&f.dir).unwrap();
+}
+
+/// `watch once` on the fixture's trail with another release-log mirror and box-config/watch-config
+/// for `log` (tests).
+fn watch_log(f: &Fixture, mirror: &str, box_config: &str, log: &str) -> (i32, Vec<Value>, String) {
+    watch_log_args(f, mirror, box_config, log, &[])
+}
+
+fn watch_log_args(
+    f: &Fixture,
+    mirror: &str,
+    box_config: &str,
+    log: &str,
+    extra: &[&std::ffi::OsStr],
+) -> (i32, Vec<Value>, String) {
+    let v = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
+    std::fs::copy(v.join(box_config), f.dir.join("box-config.json")).unwrap();
+    std::fs::write(
+        f.dir.join("watch.json"),
+        serde_json::to_vec(
+            &json!({"v": 1, "log": log, "deployer_arns": [], "digest_slack_ms": 900_000}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    // 2026-12-12T09:00:00Z: after the dev-only log's last frozen entry.
+    let now = "1797066000000";
+    let o = Command::new(env!("CARGO_BIN_EXE_caphub"))
+        .args(["watch", "once", "--log", log, "--mirror"])
+        .arg(v.join(mirror))
+        .arg("--box-config")
+        .arg(f.dir.join("box-config.json"))
+        .arg("--watch-config")
+        .arg(f.dir.join("watch.json"))
+        .arg("--trail")
+        .arg(&f.trail)
+        .args(["--trail-bucket", BUCKET, "--digest-keys"])
+        .arg(f.dir.join("keys.json"))
+        .args(["--now-ms", now, "--no-ledger-leg"])
+        .args(extra)
+        .output()
+        .unwrap();
+    let lines = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (
+        o.status.code().unwrap(),
+        lines,
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+/// Only the public logs exist: any other log name is refused before anything is read.
+#[test]
+fn an_unknown_log_name_is_refused() {
+    let f = fixture("unknown-log", false, false);
+    let (code, lines, err) = watch_log(&f, "dev-releaselog", "box-config.dev.json", "dev-only");
+    assert_eq!(code, 2, "{lines:?}\n{err}");
+    assert!(lines.is_empty(), "{lines:?}");
+    assert!(err.contains("invalid value 'dev-only'"), "{err}");
+}
+
+fn pin_file(f: &Fixture, name: &str, body: &[u8]) -> (PathBuf, String) {
+    let p = f.dir.join(name);
+    std::fs::write(&p, body).unwrap();
+    let line = format!(
+        "box-config pin: FILE {}, not the built-in pins; box-config provenance UNSIGNED (dev build manifest only)",
+        hex::encode(Sha256::digest(body))
+    );
+    (p, line)
+}
+
+fn os(s: &str) -> &std::ffi::OsStr {
+    std::ffi::OsStr::new(s)
+}
+
+/// Every dev-only flag is refused for the dev log (what
+/// staging runs) and the prod log, before anything is read from the network, and prints no banner.
+#[test]
+fn formats_71_185_dev_flags_are_refused_for_the_dev_and_prod_logs() {
+    let f = fixture("dev-flags-refused", false, false);
+    let (pins, _) = pin_file(&f, "pins.json", b"{\"v\":1,\"pins\":[]}");
+    let ca = f.dir.join("ca.pem");
+    std::fs::write(&ca, b"not read").unwrap();
+    let flags: Vec<(&str, Vec<&std::ffi::OsStr>)> = vec![
+        (
+            "--box-config-pin-file",
+            vec![os("--box-config-pin-file"), pins.as_os_str()],
+        ),
+        (
+            "--aws-endpoint",
+            vec![
+                os("--aws-endpoint"),
+                os("https://aws:4443"),
+                os("--aws-endpoint-ca"),
+                ca.as_os_str(),
+            ],
+        ),
+    ];
+    // no stand-in code in any build, and the attestation root comes
+    // only from the signed box config: neither root option exists, on any log.
+    for log in ["dev", "prod"] {
+        for flag in ["--standin-root-file", "--attestation-root"] {
+            let (code, lines, err) = watch_log_args(
+                &f,
+                "dev-releaselog",
+                "box-config.dev.json",
+                log,
+                &[os(flag), ca.as_os_str()],
+            );
+            assert_eq!(code, 2, "{log} {flag}: {err}");
+            assert!(lines.is_empty(), "{log} {flag}: {lines:?}");
+            assert!(
+                err.contains(&format!("unexpected argument '{flag}'")),
+                "{log} {flag}: {err}"
+            );
+        }
+    }
+    for log in ["dev", "prod"] {
+        for (flag, args) in &flags {
+            let (code, lines, err) =
+                watch_log_args(&f, "dev-releaselog", "box-config.dev.json", log, args);
+            assert_eq!(code, 2, "{log} {flag}: {err}");
+            assert!(lines.is_empty(), "{log} {flag}: {lines:?}");
+            assert!(
+                err.contains(&format!(
+                    "{flag} is for the dev-only log only (refused for the {log} log)"
+                )),
+                "{log} {flag}: {err}"
+            );
+            assert!(!err.contains("FILE"), "{log} {flag}: {err}");
+        }
+    }
+    // --aws-endpoint and its CA come together.
+    let (code, _, err) = watch_log_args(
+        &f,
+        "dev-releaselog",
+        "box-config.dev.json",
+        "dev",
+        &[os("--aws-endpoint"), os("https://aws:4443")],
+    );
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--aws-endpoint-ca"), "{err}");
+}
+
+/// (one box binary, no stand-in code): a box-config is used only when it is the
+/// live release's exact bytes, so an edited one carrying a stand-in block, wherever it sits, is
+/// never used, on any log; nothing is judged and no non-AWS root is named.
+#[test]
+fn formats_71_193_a_box_config_with_a_standin_block_is_never_used() {
+    let f = fixture("standin-block", false, false);
+    let v = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
+    for (log, mirror, file) in [
+        ("dev", "dev-releaselog", "box-config.dev.json"),
+        ("prod", "dev-releaselog", "box-config.dev.json"),
+    ] {
+        let base: Value = serde_json::from_slice(&std::fs::read(v.join(file)).unwrap()).unwrap();
+        let mut top = base.clone();
+        top["standin"] = json!({"root_pem": "x", "trust_root_sha256": "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4"});
+        let mut nested = base.clone();
+        nested["aws"]["StandIn_Root_Pem"] = json!("x");
+        for (name, bc) in [("top", &top), ("nested", &nested)] {
+            let p = f.dir.join(format!("bc-{log}-{name}.json"));
+            std::fs::write(&p, serde_json::to_vec(bc).unwrap()).unwrap();
+            let (code, lines, err) = watch_log_args(&f, mirror, p.to_str().unwrap(), log, &[]);
+            assert_eq!(code, 2, "{name} {log}: {err}");
+            assert!(lines.is_empty(), "{name} {log}: {lines:?}");
+            assert!(!err.contains("NOT AWS"), "{name} {log}: {err}");
+            if log != "prod" {
+                // prod: the dev mirror does not verify under prod's root, refused even earlier.
+                assert!(
+                    err.contains("is not the live release's"),
+                    "{name} {log}: {err}"
+                );
+            }
+        }
+    }
+}
+
+/// A canonical ledger root-key pin with one (throwaway, random) ML-DSA-65-sized public key.
+fn ledger_pin_bytes() -> Vec<u8> {
+    let mut pk = vec![0u8; 1952];
+    aws_lc_rs::rand::SecureRandom::fill(&SystemRandom::new(), &mut pk).unwrap();
+    let pin = pb_formats::ledger::LedgerRootKeyPin {
+        v: 1,
+        log_id: "pb-ledger-dev-2".into(),
+        keys: vec![pb_formats::ledger::LedgerRootKey {
+            from_epoch: 1,
+            root_key_id: pb_formats::common::Hash32::of(&pk),
+            public_key: pb_formats::common::B64u::encode(&pk),
+            kms_key_arn: "arn:aws:kms:eu-central-1:0:key/x".into(),
+        }],
+    };
+    // l.538: canonical LedgerRootKeyPin bytes plus exactly one "\n".
+    let mut b = pb_formats::canonical::canonical_bytes(&pin).unwrap();
+    b.push(b'\n');
+    b
+}
+
+#[test]
+fn formats_71_31_public_store_and_ledger_pin_are_named_and_need_each_other() {
+    let f = fixture("public-store", false, false);
+    let store = f.dir.join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    let pin_bytes = ledger_pin_bytes();
+    let pin = f.dir.join("ledger-root-key.json");
+    std::fs::write(&pin, &pin_bytes).unwrap();
+    let pin_line = format!(
+        "pin: FILE {}, not the built-in pin",
+        hex::encode(Sha256::digest(&pin_bytes))
+    );
+    let store_line = format!("public store: {} (directory)", store.display());
+    // Staging's log too: the root check is not a dev-only override (no pin is built in yet).
+    let (code, lines, err) = watch_log_args(
+        &f,
+        "dev-releaselog",
+        "box-config.dev.json",
+        "dev",
+        &[
+            os("--public-store"),
+            store.as_os_str(),
+            os("--ledger-root-pin-file"),
+            pin.as_os_str(),
+        ],
+    );
+    assert!(code == 0 || code == 3, "{code}\n{lines:?}\n{err}");
+    let e: Vec<&str> = err.lines().collect();
+    assert_eq!(&e[..2], &[pin_line.as_str(), store_line.as_str()], "{err}");
+    assert_eq!(
+        &e[e.len() - 2..],
+        &[pin_line.as_str(), store_line.as_str()],
+        "{err}"
+    );
+    let s = summary(&lines);
+    assert_eq!(s["dev_config"], json!([pin_line, store_line]), "{s}");
+
+    // Each needs the other; bad inputs are refused before anything runs.
+    let junk = f.dir.join("junk.json");
+    std::fs::write(&junk, b"{\"v\":1}").unwrap();
+    // l.538 negatives (the file above, exact, is the anchor): no newline, two, CRLF, a
+    // space. Each exit 2, naming what was checked.
+    let body = &pin_bytes[..pin_bytes.len() - 1];
+    let spaced = String::from_utf8(body.to_vec())
+        .unwrap()
+        .replacen(':', ": ", 1);
+    for (i, (why, bytes)) in [
+        ("no trailing newline", body.to_vec()),
+        ("more than one trailing newline", [body, b"\n\n"].concat()),
+        ("CRLF", [body, b"\r\n"].concat()),
+        (
+            "not the canonical bytes",
+            [spaced.as_bytes(), b"\n"].concat(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bad = f.dir.join(format!("bad-pin-{i}.json"));
+        std::fs::write(&bad, &bytes).unwrap();
+        let args = [
+            os("--public-store"),
+            store.as_os_str(),
+            os("--ledger-root-pin-file"),
+            bad.as_os_str(),
+        ];
+        let (code, lines, err) =
+            watch_log_args(&f, "dev-releaselog", "box-config.dev.json", "dev", &args);
+        assert_eq!(code, 2, "{why}: {err}");
+        assert!(
+            err.contains(why) && lines.is_empty(),
+            "{why}: {err} {lines:?}"
+        );
+    }
+    let mut noncanon = pin_bytes.clone();
+    noncanon.push(b'\n');
+    let nc = f.dir.join("noncanon.json");
+    std::fs::write(&nc, &noncanon).unwrap();
+    let nodir = f.dir.join("no-such-store");
+    for args in [
+        vec![os("--public-store"), store.as_os_str()],
+        vec![os("--ledger-root-pin-file"), pin.as_os_str()],
+        vec![
+            os("--public-store"),
+            store.as_os_str(),
+            os("--ledger-root-pin-file"),
+            junk.as_os_str(),
+        ],
+        vec![
+            os("--public-store"),
+            store.as_os_str(),
+            os("--ledger-root-pin-file"),
+            nc.as_os_str(),
+        ],
+        vec![
+            os("--public-store"),
+            nodir.as_os_str(),
+            os("--ledger-root-pin-file"),
+            pin.as_os_str(),
+        ],
+        vec![
+            os("--public-store"),
+            os("http://ledger/x"),
+            os("--ledger-root-pin-file"),
+            pin.as_os_str(),
+        ],
+    ] {
+        let (code, lines, err) =
+            watch_log_args(&f, "dev-releaselog", "box-config.dev.json", "dev", &args);
+        assert_eq!(code, 2, "{args:?}: {err}");
+        assert!(lines.is_empty(), "{args:?}: {lines:?}");
+    }
 }

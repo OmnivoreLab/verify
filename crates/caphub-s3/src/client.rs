@@ -565,15 +565,15 @@ impl S3Client {
             ))
             .root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs)))
             .build();
-        let agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .tls_config(tls)
             .http_status_as_error(false)
             .max_redirects(0)
             .proxy(None)
             .https_only(!cfg.allow_plain_http)
             .timeout_global(Some(cfg.timeout))
-            .build()
-            .new_agent();
+            .build();
+        let agent = crate::http_agent::new_agent(config);
         Ok(S3Client {
             cfg,
             base,
@@ -1024,7 +1024,8 @@ impl S3Client {
     }
 
     /// One object's current version: its body (at most `cap` bytes, else an error) and its
-    /// response headers, lowercased (`x-amz-meta-*` included).
+    /// response headers, lowercased. Of `x-amz-meta-*`, only the CloudTrail digest signature
+    /// headers are kept (see `http_agent`).
     pub fn get_object(
         &self,
         key: &str,

@@ -1,5 +1,4 @@
 //! Box signatures on stored chain objects and record-key pins.
-#![allow(dead_code, unused_imports)]
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{
@@ -256,7 +255,7 @@ fn attested_at(record_key: &[u8], ts: u64) -> (Vec<u8>, AttestationResponse) {
         tls_spki_sha256: Hash32::of(b"tls"),
         record_key_id: Hash32::of(record_key),
         record_public_key: B64u::encode(record_key),
-        local_standin: false,
+        attestation_root_sha256: Hash32::of(root.der()),
     };
     (root.der().to_vec(), resp)
 }
@@ -295,9 +294,15 @@ fn log(pcr0: &str, off: bool) -> LogReport {
         enrolled_servers: Default::default(),
         break_glass: vec![],
         break_glass_total: 0,
+        integrations: Default::default(),
         stray_keys: vec![],
         beyond_end: vec![],
         fresh: true,
+        releases: Default::default(),
+        dev_passed: vec![],
+        dev_runner_since: None,
+        last_off_all: None,
+        last_off_box_version: Default::default(),
         box_versions_off: if off {
             [(pcr0.to_string(), OFF_AT)].into_iter().collect()
         } else {
@@ -364,7 +369,41 @@ fn spec_formats_16_no_pin_when_record_key_does_not_match_the_document() {
     assert!(matches!(r, Err(BoxFileError::Attestation(_))));
 }
 
-// ---------- identity and key files (all three kinds), off-switch boundary ----------
+/// a pin comes only from the caller's root (the signed box config's); the
+/// response's claimed root grants nothing and must match ours; another root or the Nitro root
+/// never pins.
+#[test]
+fn spec_formats_71_193_pin_only_against_the_pinned_root_claim_must_match() {
+    let k = BoxKey::new();
+    let rep = log(&hex::encode(PCR), false);
+    {
+        let (root, resp) = attested(&k.public());
+        let pin = pin_from_attestation(&resp, std::slice::from_ref(&root), &rep).unwrap();
+        assert_eq!(pin.pcr0, hex::encode(PCR));
+        assert_eq!(pin.record_key_id, k.id());
+        let mut claims_other = resp.clone();
+        claims_other.attestation_root_sha256 = Hash32::of(b"another root");
+        assert!(matches!(
+            pin_from_attestation(&claims_other, std::slice::from_ref(&root), &rep),
+            Err(BoxFileError::Attestation(
+                caphub_verify::attestation::AttestRefusal::RootClaim(_)
+            ))
+        ));
+        let (other_root, _) = attested(&k.public());
+        assert!(matches!(
+            pin_from_attestation(&resp, &[other_root], &rep),
+            Err(BoxFileError::Attestation(_))
+        ));
+        let aws = caphub_verify::attestation::aws_nitro_root_der().unwrap();
+        assert!(matches!(
+            pin_from_attestation(&resp, &[aws], &rep),
+            Err(BoxFileError::Attestation(_))
+        ));
+        assert!(pin_from_attestation(&resp, &[root], &log(&"00".repeat(48), false)).is_err());
+    }
+}
+
+// ---------- identity and key files (all three kinds), the off-switch boundary ----------
 
 use caphub_verify::boxfile::{verify_stored_box_file, BoxSigned};
 use pb_formats::identity::IdentityRecordFile;

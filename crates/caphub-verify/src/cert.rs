@@ -1,5 +1,4 @@
-//! `caphub verify cert`: the keys-page certificate check. The rule
-//! is: every publicly logged certificate for a keys host must carry an attested box
+//! `caphub verify cert` : every publicly logged certificate for a keys host must carry an attested box
 //! TLS key. A certificate is judged by when it was issued: legitimate if its SPKI
 //! was attested for a box version that was activated and not switched off at its issue time
 //! (notBefore, raised to any embedded SCT timestamp). Wildcards covering a keys host issued
@@ -38,7 +37,7 @@ pub struct Unexpected {
 }
 
 /// The TLS key a stored attestation binds (user_data[0..32]), if the document verifies
-/// at its own timestamp and its PCR0 was activated in the
+/// at its own timestamp against `roots`, and its PCR0 was activated in the
 /// verified release log; returned with that PCR0.
 pub fn attested_tls_spki(
     resp: &AttestationResponse,
@@ -54,6 +53,7 @@ pub fn attested_tls_spki(
         .map_err(|_| "document is not base64url".to_string())?;
     let d =
         verify_document(&doc, roots, CheckTime::DocumentTimestamp).map_err(|e| e.to_string())?;
+    crate::attestation::root_claim_matches(resp, roots).map_err(|e| e.to_string())?;
     let ud = d
         .user_data
         .as_deref()
@@ -272,7 +272,7 @@ fn latest_sct_ms(x: &x509_parser::certificate::X509Certificate<'_>) -> Option<i6
 }
 
 /// The issue time a CT log vouches for with a verified signature. None until CT-log keys are
-/// pinned and SCT signatures are checked (pending a decision), so nothing is "historic".
+/// pinned and SCT signatures are checked (not decided yet), so nothing is "historic".
 fn verified_log_time_ms(_x: &x509_parser::certificate::X509Certificate<'_>) -> Option<i64> {
     None
 }

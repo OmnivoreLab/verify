@@ -17,13 +17,13 @@ rust-version = "1.94"
 # this URL to a read-only signing-box checkout next to this repository (same rev, no GitHub credentials inside builds).
 # pb-formats and pb-releaselog both come from signing-box at one rev (one source, so one pb-formats
 # crate in the graph); move both lines together when the rev changes.
-pb-formats = { git = "https://github.com/OmnivoreLab/signing-box", rev = "85bee12ba1ea7926fe008c058bcbd821bf0f6a61", version = "0.1.0" }
+pb-formats = { git = "https://github.com/OmnivoreLab/signing-box", rev = "786cd9d202cb3a3fc577c29ed0265fbf3b043d2d", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 # Shared release-log validation (signing-box), same rev as above.
-pb-releaselog = { git = "https://github.com/OmnivoreLab/signing-box", rev = "85bee12ba1ea7926fe008c058bcbd821bf0f6a61", version = "0.1.0" }
+pb-releaselog = { git = "https://github.com/OmnivoreLab/signing-box", rev = "786cd9d202cb3a3fc577c29ed0265fbf3b043d2d", version = "0.1.0" }
 hex = "0.4"
 aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 ciborium = "=0.2.2"
@@ -42,5 +42,3 @@ time = { version = "0.3", features = ["parsing"] }
 sha3 = "=0.10.8"
 # Wipes key seeds from memory after use.
 zeroize = "=1.9.2"
-# No-echo terminal input for `caphub canary connect` (termios); already in the graph.
-libc = "=0.2.191"

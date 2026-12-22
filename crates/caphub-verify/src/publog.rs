@@ -30,6 +30,10 @@ impl Log {
             Log::Prod => "prod",
         }
     }
+    /// The `log` value this log's box-config carries.
+    pub fn box_config_name(self) -> &'static str {
+        self.name()
+    }
     /// SHA-256 of release-log entry 1 (signing-box `release/trust-root.<log>.sha256`), if pinned.
     pub fn trust_root(self) -> Option<&'static str> {
         match self {
@@ -217,11 +221,37 @@ fn previous(dir: &Path) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// What one anonymous GET of `entries/<n>.json` means for the walk.
+#[derive(Debug, PartialEq, Eq)]
+enum EntryStatus {
+    /// 200: an object to check and keep.
+    Entry,
+    /// 404 (NoSuchKey): the log ends here, the only way it ends.
+    End,
+    /// Anything else, 403 included: nothing can be concluded (exit 2, could not run).
+    CouldNotRun(String),
+}
+
+/// Confirmed on the staging bucket (a missing `entries/`
+/// key answers 404 anonymously, a refused read 403): the log ends ONLY on 404. A 403 mid-walk is a
+/// refused read, never the end, so a log cut short by refused reads is not reported as complete.
+fn entry_status(status: u16) -> EntryStatus {
+    match status {
+        200 => EntryStatus::Entry,
+        404 => EntryStatus::End,
+        403 => EntryStatus::CouldNotRun(
+            "HTTP 403: the read was refused, so the end of the log is not proven (only 404 ends it)"
+                .into(),
+        ),
+        s => EntryStatus::CouldNotRun(format!("HTTP status {s}")),
+    }
+}
+
 /// Fetches the log at `bucket_url` into `dir` (entries/ and index.json, written last) and returns
-/// the number of entries. Every body must match the checksum S3 reports for it, and the log must
-/// not be shorter than, or differ in any entry from, the previous fetch into the same cache: an
-/// anonymous reader cannot tell a missing key from a blocked one, so a log cut short by refused
-/// reads (hiding a later switch-off) is caught here across runs, not within one.
+/// the number of entries. The walk ends only on a 404 for the next key ([`entry_status`]); a
+/// refused read (403) or any other failure is "could not run". Every body must match the checksum
+/// S3 reports for it, and the log must not be shorter than, or differ in any entry from, the
+/// previous fetch into the same cache (it never goes backwards across runs).
 pub fn sync(bucket_url: &str, dir: &Path, timeout: Duration) -> Result<u64, SyncError> {
     sync_inner(bucket_url, dir, timeout, &previous(dir))
 }
@@ -253,12 +283,12 @@ fn sync_inner(
             pb_releaselog::MAX_OBJECT_BYTES + 64 * 1024,
         )
         .map_err(|e| format!("{key}: {e}"))?;
-        // Anonymous reads of a missing key answer 403 (no ListBucket) or 404: the end of the log.
-        if status == 403 || status == 404 {
-            break;
-        }
-        if status != 200 {
-            return Err(SyncError::Failed(format!("{key}: HTTP status {status}")));
+        match entry_status(status) {
+            EntryStatus::End => break,
+            EntryStatus::Entry => {}
+            EntryStatus::CouldNotRun(why) => {
+                return Err(SyncError::Failed(format!("{key}: {why}")));
+            }
         }
         if body.len() > pb_releaselog::MAX_OBJECT_BYTES {
             return Err(SyncError::Failed(format!(
@@ -429,6 +459,26 @@ mod tests {
         }
     }
 
+    /// Anchor: 404 at n+1 is the clean end; negative, 403 mid-log is "could not
+    /// run" (exit 2), never the end; any other status too.
+    #[test]
+    fn formats_73d2905_the_log_ends_only_on_404() {
+        assert_eq!(entry_status(200), EntryStatus::Entry);
+        assert_eq!(entry_status(404), EntryStatus::End);
+        match entry_status(403) {
+            EntryStatus::CouldNotRun(w) => {
+                assert!(w.contains("403") && w.contains("only 404"), "{w}")
+            }
+            other => panic!("403 must not end the log: {other:?}"),
+        }
+        for s in [0, 204, 301, 400, 401, 410, 429, 500, 503] {
+            assert!(
+                matches!(entry_status(s), EntryStatus::CouldNotRun(_)),
+                "{s}"
+            );
+        }
+    }
+
     #[test]
     fn built_in_logs() {
         assert_eq!(Log::Dev.trust_root().map(str::len), Some(64));
@@ -436,5 +486,12 @@ mod tests {
         // No production log is built in: plain verify refuses --log prod rather than guess.
         assert_eq!(Log::Prod.trust_root(), None);
         assert_eq!(Log::Prod.bucket_url(), None);
+    }
+
+    /// Only the two public logs exist.
+    #[test]
+    fn only_the_public_logs_exist() {
+        use clap::ValueEnum;
+        assert_eq!(Log::value_variants(), &[Log::Dev, Log::Prod]);
     }
 }

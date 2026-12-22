@@ -13,11 +13,15 @@
 # the unit fails so someone looks; anything else = not verified, file untouched.
 #
 # Configuration (EnvironmentFile, see pcr0-allow.env.example):
-#   CAPHUB, RELEASELOG_MIRROR, RELEASELOG_SYNC (optional command), TRUST_ROOT_FILE, ALLOW_FILE
+#   CAPHUB, RELEASELOG_MIRROR, RELEASELOG_SYNC (optional command), TRUST_ROOT_FILE, BOX_CONFIG_FILE,
+#   ALLOW_FILE. BOX_CONFIG_FILE is the activated box release's committed box config:
+#   caphub binds it to that release's signed box_config_sha256 and writes its attestation
+#   root into the list (pb-ledger requires it). A config that is not the activated release's is
+#   refused and the old list stays (fail closed) until the host gets the new release's config.
 set -eu
 set -f  # RELEASELOG_SYNC is split into words, never globbed
 
-: "${CAPHUB:?}" "${RELEASELOG_MIRROR:?}" "${TRUST_ROOT_FILE:?}" "${ALLOW_FILE:?}"
+: "${CAPHUB:?}" "${RELEASELOG_MIRROR:?}" "${TRUST_ROOT_FILE:?}" "${BOX_CONFIG_FILE:?}" "${ALLOW_FILE:?}"
 
 if [ -n "${RELEASELOG_SYNC:-}" ]; then
     # shellcheck disable=SC2086
@@ -32,7 +36,7 @@ esac
 
 status=0
 "$CAPHUB" verify release --mirror "$RELEASELOG_MIRROR" --trust-root "$root" \
-    --pcr0-allow-out "$ALLOW_FILE" || status=$?
+    --pcr0-allow-out "$ALLOW_FILE" --box-config "$BOX_CONFIG_FILE" || status=$?
 case "$status" in
     0) ;;
     # chain valid, only no-op junk alarms (objects any uploader could write): the list is

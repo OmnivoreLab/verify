@@ -323,7 +323,6 @@ dependencies = [
  "clap",
  "flate2",
  "hex",
- "libc",
  "pb-formats",
  "pb-releaselog",
  "rcgen",
@@ -334,7 +333,6 @@ dependencies = [
  "sha2 0.10.9",
  "time",
  "x509-parser",
- "zeroize",
 ]
 
 [[package]]
@@ -401,7 +399,6 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror",
  "x509-parser",
- "zeroize",
 ]
 
 [[package]]
@@ -1032,7 +1029,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 [[package]]
 name = "pb-formats"
 version = "0.1.0"
-source = "git+https://github.com/OmnivoreLab/signing-box?rev=85bee12ba1ea7926fe008c058bcbd821bf0f6a61#85bee12ba1ea7926fe008c058bcbd821bf0f6a61"
+source = "git+https://github.com/OmnivoreLab/signing-box?rev=786cd9d202cb3a3fc577c29ed0265fbf3b043d2d#786cd9d202cb3a3fc577c29ed0265fbf3b043d2d"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -1045,7 +1042,7 @@ dependencies = [
 [[package]]
 name = "pb-releaselog"
 version = "0.1.0"
-source = "git+https://github.com/OmnivoreLab/signing-box?rev=85bee12ba1ea7926fe008c058bcbd821bf0f6a61#85bee12ba1ea7926fe008c058bcbd821bf0f6a61"
+source = "git+https://github.com/OmnivoreLab/signing-box?rev=786cd9d202cb3a3fc577c29ed0265fbf3b043d2d#786cd9d202cb3a3fc577c29ed0265fbf3b043d2d"
 dependencies = [
  "aws-lc-rs",
  "curve25519-dalek",

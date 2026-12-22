@@ -1,4 +1,4 @@
-//! `caphub verify rebuild` (signers and anyone rebuild and compare
+//! `caphub verify rebuild` (SPEC "Release flow": signers and anyone rebuild and compare
 //! fingerprints). A build manifest (`build-<log>.json`, produced by ci-repro's
 //! reproducible EIF build) must match a `release` entry of the verified release log on all seven
 //! fields: image, log, commit, trust_root_sha256, input_fingerprint, docker_image_id, pcrs.
@@ -10,8 +10,8 @@ use pb_formats::common::{Hash32, FORMAT_VERSION};
 use pb_formats::releaselog::{BuildManifest, EntryBody, LogEntry};
 use pb_releaselog::{entry_key, key_number, parse_entry, LogVerifier, Outcome, StoredEntry};
 
-/// The one image `verify rebuild` compares today: the box enclave.
-pub const BOX_IMAGE: &str = "box-eif";
+/// The one image `verify rebuild` compares: the box enclave, under the name every reader requires of it.
+pub use pb_releaselog::BOX_IMAGE_NAME as BOX_IMAGE;
 
 /// Every applied entry of a release log, by seq, replaying a full listing exactly like
 /// `pb_releaselog::verify_log` (which reports only a summary).

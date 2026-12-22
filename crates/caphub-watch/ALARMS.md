@@ -64,6 +64,7 @@ tested against recorded fixtures.
 | W-LED-7 | `prev_boot_id` or `prev_last_seq` differs from the stream's actual last boot and its highest contiguous seq. | ALARM | WAT-13 | yes |
 | W-LED-8 | The PCR0 allow-list pb-ledger serves (`GET /v1/box-pcr0-allow`) differs from the one the watcher recomputes from RLOG. | ALARM | LED-13 | yes |
 | W-LED-9 | A record whose `record_key_id` has no pin from a verified attestation. Also a second TLS SPKI for an already-pinned PCR0. | ALARM | LED-11 | yes |
+| W-LED-12 | A box record that names an epoch is refuted by the signed epoch roots (forged or foreign root, wrong pin, edited leaf set, other pair), its claim is unreadable, or the anchor-hash chain is broken. Records not yet provable are reported as status, never as a pass. | ALARM | — | yes |
 | W-LED-13 | A leaf tag appears in more than one epoch's leaf set. Since witnesses are gone, nothing else refuses a reused tag, and the watcher is the one place that sees every leaf set. | ALARM | (none) | stub |
 
 ## Release log (RLOG)
@@ -77,7 +78,16 @@ alarm with that reason.
 | W-REL-2 | An activation less than 14 days after its release's **visible** time (the latest S3 stored time of any key up to and including the release), fast lane excepted. | ALARM | WAT-2, REL-15 | yes |
 | W-REL-3 | An object that is oversize, unparsable or non-canonical, carries a wrong `log_id` or `v`, lacks a full-object checksum, or is a delete marker or an extra version. | ALARM | REL-9, REL-26, REL-34 | yes |
 | W-REL-4 | `equivocation`: a validly signed entry has the next seq with a wrong `prev_hash`, or an already-used seq with different content. It is judged under the key set in force at that seq. | HIGH | REL-9 | yes |
-| W-REL-5 | `NoSuchRelease`, an activation whose PCRs differ from its release, a malformed switch scope, or a bad key set (all no-ops). | ALARM | REL-29, REL-30, REL-36 | yes |
+| W-REL-5 | `NoSuchRelease`, an activation whose PCRs differ from its release, a malformed switch scope, a bad key set, malformed `box_config_sha256`/`box_main`, a box release past the log's ceiling without them, or `dev-log` in `box_main` on a non-dev-only log, a malformed integration, an activation that names no integration, or a malformed `void_entry` (all no-ops). | ALARM | REL-29, REL-30, REL-36 | yes |
+| W-REL-6 | `dev_passed` not all green: an entry reporting failed, skipped or not-run tests, or a suite that did not provably run (no-op). | ALARM | — | yes |
+| W-REL-7 | A malformed `dev_passed` entry (no-op). | ALARM | — | yes |
+| W-REL-8 | The live box release's signed box config fails the box-config rule: off the dev-only log, an `aws.roots_pem` other than exactly Amazon Root CA 1–4 (fingerprints compiled into caphub), a non-AWS attestation root, or any other refusal of the shared rule (stand-in key, non-vsock route, non-Amazon host, wrong log root). | ALARM | — | yes |
+| W-REL-9 | The next release-log entry is signed by a key in force but cannot be read by this watcher, with fewer signatures than stop it (2 engineers or 2 managers: then the watcher exits 6). A newer format of a one-signature kind, or a misused key. Never junk. | ALARM | — | yes |
+
+**Integrations are a notice, not an alarm.** Every run lists them in the summary's `integrations`: for each
+exchange the one in force (its entry, its activation, and whether that was the fast lane), and every published one
+that has not been activated, with the time before which only the fast lane can activate it. Until it is activated
+anyone may object. These lines do not change the exit code.
 
 ## Sealed box keys
 

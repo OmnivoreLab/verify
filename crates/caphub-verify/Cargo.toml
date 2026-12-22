@@ -7,7 +7,6 @@ rust-version.workspace = true
 description = "Independent verification for PB: release log, rebuilds, live box attestation, certificate logs, ledger streams."
 
 [dependencies]
-zeroize = { workspace = true }
 caphub-s3 = { path = "../caphub-s3", version = "0.1.0" }
 pb-formats = { workspace = true }
 pb-releaselog = { workspace = true }

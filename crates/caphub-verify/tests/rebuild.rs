@@ -32,12 +32,14 @@ fn release() -> LogEntry {
             commit: COMMIT.into(),
             source_sha256: Hash32::of(b"src"),
             images: vec![ImageRef {
-                name: "box-eif".into(),
+                name: "box".into(),
                 digest: format!("sha256:{}", "cd".repeat(32)),
                 inputs_sha256: Hash32::of(b"inputs"),
             }],
             pcrs: Some(pcrs("5a")),
             build_record: None,
+            box_config_sha256: None,
+            box_main: None,
         },
         signatures: vec![],
     }
@@ -46,7 +48,7 @@ fn release() -> LogEntry {
 fn manifest() -> BuildManifest {
     BuildManifest {
         v: 1,
-        image: "box-eif".into(),
+        image: "box".into(),
         log: "prod".into(),
         commit: COMMIT.into(),
         trust_root_sha256: Hash32::of(format!("{}\n", root().0).as_bytes()),

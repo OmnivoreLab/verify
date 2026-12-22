@@ -1,4 +1,5 @@
-//! caphub-spec-tests' release-log scenarios
+//! pb-releaselog's release-log scenarios (a copy of signing-box 397054b3
+//! crates/pb-releaselog/tests/vectors/spec, PR #4; sources and sha256s in vectors/spec.SOURCE.txt)
 //! run through the `caphub verify release` binary: each scenario becomes a bucket mirror (S3
 //! checksums, rows in S3 order with each key's newest version first, delete markers; an
 //! unfetchable object gets a wrong checksum, which a reader must treat as unfetchable).
@@ -83,6 +84,26 @@ fn spec_formats_24_spec_tests_scenarios_through_verify_release() {
             (code == 2)
                 .then_some(())
                 .ok_or(format!("expected a pause (exit 2), got {code}"))
+        } else if want_applied == 0 {
+            // No valid entry 1 (genesis scenarios): verify refuses outright, exit 1, and names every
+            // object it ignored (each one a no-op of the vector).
+            let err = String::from_utf8_lossy(&o.stderr);
+            let mut errs = Vec::new();
+            if code != 1 || !err.contains("nothing is trusted") {
+                errs.push(format!(
+                    "expected the refusal (exit 1, nothing is trusted), got {code}: {err}"
+                ));
+            }
+            for k in &want_noop {
+                if !err.contains(&format!("ALARM: key {k} ignored")) {
+                    errs.push(format!("key {k} not reported as ignored: {err}"));
+                }
+            }
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                Err(errs.join("; "))
+            }
         } else if code != 0 && code != 3 && code != 5 {
             Err(format!(
                 "exit {code}: {}",
@@ -101,6 +122,8 @@ fn spec_formats_24_spec_tests_scenarios_through_verify_release() {
                         "signed_refused",
                         "equivocation",
                         "single_signer_fork",
+                        // Signed by one key in force, in a format this build cannot read.
+                        "unreadable_signed",
                     ]
                     .iter()
                     .any(|k| a["kind"] == *k)
@@ -137,11 +160,41 @@ fn spec_formats_24_spec_tests_scenarios_through_verify_release() {
         std::fs::remove_dir_all(&tmp).unwrap();
         n += 1;
     }
-    assert_eq!(n, 28);
+    // The 49 scenarios of vectors/spec.SOURCE.txt (signing-box 397054b3).
+    assert_eq!(n, 49);
     assert!(
         bad.is_empty(),
         "{} scenario(s) differ:\n{}",
         bad.len(),
         bad.join("\n")
     );
+}
+
+/// PERMANENT NEGATIVE (signing-box #4): an old contracts-v0.10 scenario whose box releases
+/// carry no box_config_sha256/box_main (valid before #4) has every such release refused past the
+/// log's ceiling (0 here): the scenario's old expectation no longer holds and verify names the ceiling.
+#[test]
+fn spec_formats_71_205_pre_box_fields_scenario_is_refused() {
+    let p = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/vectors/spec-pre-box-fields/activation_rules.json"
+    );
+    let s: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+    let tmp = std::env::temp_dir().join(format!("caphub-spec-pre205-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    write_mirror(&tmp, &s);
+    let o = Command::new(env!("CARGO_BIN_EXE_caphub"))
+        .args(["verify", "release", "--mirror"])
+        .arg(&tmp)
+        .args(["--trust-root", s["trust_root"].as_str().unwrap()])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    assert_ne!(o.status.code(), Some(0), "{out}");
+    assert!(
+        out.contains("lacks box_config_sha256 and box_main")
+            && out.contains("past this log's ceiling"),
+        "{out}"
+    );
+    std::fs::remove_dir_all(&tmp).unwrap();
 }

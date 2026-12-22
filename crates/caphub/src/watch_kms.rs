@@ -253,6 +253,37 @@ pub struct KmsArgs {
     /// The keys host whose live attestation pins the current version's record key.
     #[arg(long, default_value = "keys.capcore.dev")]
     keys_host: String,
+    /// Where to connect for --keys-host (host:port), when its name does not resolve there; TLS is
+    /// still verified as --keys-host and it is still the HTTP Host. E.g. the dev-only box on
+    /// dev-only-box-int: the dev-only box mTLS name, port 5000.
+    #[arg(long)]
+    keys_connect: Option<String>,
+    /// DEV-ONLY LOG ONLY (refused for every log of this build): send the leaf's kms:Sign (the
+    /// only AWS call of a directory --trail run) to this https://host[:port] (the aws-gate, e.g.
+    /// https://aws:4443), trusting ONLY --aws-endpoint-ca. S3-mode reads and CloudTrail
+    /// ListPublicKeys still go to AWS (S3 mode is not used on dev-only). Named first and last on stderr, in the summary and as a not_run gap.
+    #[arg(long, requires = "aws_endpoint_ca")]
+    pub(crate) aws_endpoint: Option<String>,
+    /// The only CA trusted for --aws-endpoint (PEM).
+    #[arg(long, requires = "aws_endpoint")]
+    pub(crate) aws_endpoint_ca: Option<PathBuf>,
+    /// The parsed --aws-endpoint (set by `watch::run` after the dev-only check, read once).
+    #[arg(skip)]
+    pub(crate) endpoint: Option<caphub_s3::aws_json::Endpoint>,
+    /// (l.1073): the ledger's PUBLIC STORE, a directory (a read-only mount) or an
+    /// https:// base (staging: the public bucket + its key prefix). Every served box record that
+    /// names an epoch is checked against the signed epoch root there. Without it the inclusion
+    /// check is a named not_run gap, never a pass.
+    #[arg(long, requires = "ledger_root_pin_file")]
+    pub(crate) public_store: Option<String>,
+    /// The ledger root-key pin (LedgerRootKeyPin JSON) the epoch roots are
+    /// verified under. No pin is built into this release yet, so a file is the only source; it is
+    /// named "pin: FILE <sha256>, not the built-in pin" first and last, as `verify stream` does.
+    #[arg(long, requires = "public_store")]
+    pub(crate) ledger_root_pin_file: Option<PathBuf>,
+    /// The --ledger-root-pin-file pin, read and checked once by `watch::run`.
+    #[arg(skip)]
+    pub(crate) ledger_pin: Option<pb_formats::ledger::LedgerRootKeyPin>,
 }
 
 impl KmsArgs {
@@ -284,8 +315,19 @@ fn led9(subject: String, detail: String) -> Alarm {
     }
 }
 
+/// "aws" for the built-in AWS Nitro root, else "config" (a non-AWS root named by
+/// the signed box config, dev-only log only).
+pub(crate) fn attestation_root_kind(r: &caphub_verify::attroot::AttestationRoot) -> &'static str {
+    if r.aws {
+        "aws"
+    } else {
+        "config"
+    }
+}
+
 /// rcgen signer backed by `kms:Sign` on the intermediate's key.
 struct KmsSigner<'a> {
+    endpoint: Option<&'a caphub_s3::aws_json::Endpoint>,
     creds: &'a Creds,
     region: &'a str,
     key_arn: &'a str,
@@ -306,7 +348,8 @@ impl rcgen::PublicKeyData for KmsSigner<'_> {
 impl rcgen::SigningKey for KmsSigner<'_> {
     fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
         let fail = |e: String| rcgen::Error::RemoteKeyError.tap(e);
-        let v = caphub_s3::aws_json::call(
+        let v = caphub_s3::aws_json::call_via(
+            self.endpoint,
             self.creds,
             self.region,
             "kms",
@@ -348,6 +391,7 @@ struct Leaf {
 }
 
 fn mint_leaf(
+    endpoint: Option<&caphub_s3::aws_json::Endpoint>,
     creds: &Creds,
     region: &str,
     key_arn: &str,
@@ -362,6 +406,7 @@ fn mint_leaf(
         .map_err(|_| "intermediate: not a certificate".to_string())?;
     let public_point = inter.public_key().subject_public_key.data.to_vec();
     let signer = KmsSigner {
+        endpoint,
         creds,
         region,
         key_arn,
@@ -649,6 +694,10 @@ struct LedgerRead {
     /// Verified KmsCall records of a switched-off version dated outside its periods (W-LED-9,
     /// dropped): the only basis for a switch-edge allowance.
     dropped_kms: Vec<(String, KmsCallRec)>,
+    /// Every served box record that names an epoch: its inclusion claim, checked
+    /// against the public store's signed roots by `check_inclusion_claims`. A record that names
+    /// an epoch but whose tag/leaf/idx is unreadable is a W-LED-12 alarm here, never skipped.
+    claims: Vec<caphub_verify::ledger::public::Claim>,
 }
 
 /// Reads every box stream through `fetch` (a GET of a watcher-route path, answered as JSON) and
@@ -689,6 +738,7 @@ fn read_ledger(
     let mut total = 0usize;
     let mut unpinned: BTreeMap<String, usize> = BTreeMap::new();
     let mut dropped_kms: Vec<(String, KmsCallRec)> = Vec::new();
+    let mut claims = Vec::new();
     for (sref, latest) in &streams {
         let mut from = 1u64;
         loop {
@@ -704,6 +754,16 @@ fn read_ledger(
                     .and_then(|x| x.as_u64())
                     .unwrap_or(u64::MAX);
                 let subject = format!("stream {sref} seq {seq}");
+                match claim_of(&subject, r) {
+                    Ok(Some(c)) => claims.push(c),
+                    Ok(None) => {}
+                    Err(e) => alarms.push(Alarm {
+                        id: AlarmId::Led12,
+                        subject: subject.clone(),
+                        detail: e,
+                        halt: None,
+                    }),
+                }
                 let rec: Option<BoxRecord> = r
                     .get("event_jcs_b64u")
                     .and_then(|x| x.as_str())
@@ -763,7 +823,7 @@ fn read_ledger(
                             rec.at
                         ),
                     ));
-                    // Kept aside (never matched as a record): a later change may still turn its
+                    // Kept aside (never matched as a record): the switch rule may still turn its
                     // call from a HALT into an Alarm, inside the switch-edge window only.
                     if let Some(c) = KmsCallRec::from_record(sref, &rec) {
                         if !dropped_kms
@@ -821,7 +881,91 @@ fn read_ledger(
         head_at,
         unpinned,
         dropped_kms,
+        claims,
     })
+}
+
+/// The inclusion claim of one served row, if it names an epoch (`Ok(None)` = still pending).
+fn claim_of(
+    subject: &str,
+    r: &serde_json::Value,
+) -> Result<Option<caphub_verify::ledger::public::Claim>, String> {
+    let Some(epoch) = r.get("epoch").filter(|e| !e.is_null()) else {
+        return Ok(None);
+    };
+    let h = |k: &str| {
+        r.get(k)
+            .and_then(|x| x.as_str())
+            .and_then(caphub_verify::ledger::core::parse_hash)
+            .ok_or_else(|| format!("{subject}: {k} is not 0x + 64 hex"))
+    };
+    Ok(Some(caphub_verify::ledger::public::Claim {
+        subject: subject.to_string(),
+        epoch: epoch
+            .as_u64()
+            .filter(|n| *n >= 1)
+            .ok_or_else(|| format!("{subject}: epoch is not a positive integer"))?,
+        idx: r
+            .get("idx")
+            .and_then(|x| x.as_u64())
+            .ok_or_else(|| format!("{subject}: no idx"))?,
+        tag: h("tag")?,
+        leaf: h("leaf")?,
+    }))
+}
+
+/// (l.1073): every served box record that names an epoch is checked against the
+/// public store: root signature under the pin, leaf set by the signed hash, the pair at idx. A
+/// refuted claim (forged or foreign root, wrong pin, edited leaf set, other pair) is W-LED-12; a
+/// not-yet-published epoch is a named status (never a pass). Returns (proven, status lines).
+pub(crate) fn check_inclusion_claims(
+    store: &caphub_verify::ledger::public::Store,
+    pin: &pb_formats::ledger::LedgerRootKeyPin,
+    claims: &[caphub_verify::ledger::public::Claim],
+    alarms: &mut Vec<Alarm>,
+) -> Result<(usize, Vec<String>), String> {
+    use caphub_verify::ledger::public::{Checker, Fail};
+    let mut ck = Checker::new(store, pin)?;
+    let mut proven = 0usize;
+    let mut missing: BTreeMap<String, usize> = BTreeMap::new();
+    for c in claims {
+        match ck.check(c) {
+            Ok(()) => proven += 1,
+            Err(Fail::Bad(e)) => alarms.push(Alarm {
+                id: AlarmId::Led12,
+                subject: c.subject.clone(),
+                detail: format!("not in the signed epoch root: {e}"),
+                halt: None,
+            }),
+            Err(Fail::Missing(e)) => *missing.entry(e).or_default() += 1,
+        }
+    }
+    let mut status: Vec<String> = missing
+        .into_iter()
+        .map(|(e, n)| format!("W-LED-12 inclusion: {n} record(s) not yet provable: {e}"))
+        .collect();
+    let max = claims.iter().map(|c| c.epoch).max().unwrap_or(0);
+    if max > 0 {
+        ck.load_through(max);
+        match ck.anchor_chain() {
+            Some(Ok(())) => {}
+            Some(Err(Fail::Bad(e) | Fail::Missing(e))) => alarms.push(Alarm {
+                id: AlarmId::Led12,
+                subject: "anchor-hash chain".into(),
+                detail: e,
+                halt: None,
+            }),
+            None => status.push(format!(
+                "W-LED-12 anchor-hash chain not checked (an epoch in 1..={max} is not verified)"
+            )),
+        }
+    }
+    status.push(
+        "W-LED-12 leaf recompute not possible (salt and prev are not served to pb-watch); \
+         on-chain anchor not read"
+            .into(),
+    );
+    Ok((proven, status))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -838,6 +982,7 @@ pub fn run(
     ledger_began_ms: Option<i64>,
     sealing_pins: &[caphub_watch::sealing::SealingPin],
     record_signers: &[pb_formats::api::RecordSigner],
+    att_root: &caphub_verify::attroot::AttestationRoot,
 ) -> KmsOutcome {
     // Alarms and statuses are collected into lists owned here, so an error part-way (a stream
     // that fails after another raised W-LED-9) can never drop what was already found.
@@ -856,6 +1001,7 @@ pub fn run(
         ledger_began_ms,
         sealing_pins,
         record_signers,
+        att_root,
         &mut alarms,
         &mut status,
     );
@@ -903,6 +1049,7 @@ fn run_inner(
     ledger_began_ms: Option<i64>,
     sealing_pins: &[caphub_watch::sealing::SealingPin],
     record_signers: &[pb_formats::api::RecordSigner],
+    att_root: &caphub_verify::attroot::AttestationRoot,
     alarms: &mut Vec<Alarm>,
     status: &mut Vec<String>,
 ) -> Result<(usize, usize, usize, bool), String> {
@@ -928,7 +1075,15 @@ fn run_inner(
     let region = str_of(&["aws", "region"])?;
 
     // Ledger session.
-    let leaf = mint_leaf(&creds, &region, key_arn, &inter, now_ms, timeout)?;
+    let leaf = mint_leaf(
+        k.endpoint.as_ref(),
+        &creds,
+        &region,
+        key_arn,
+        &inter,
+        now_ms,
+        timeout,
+    )?;
     let cfg = tls_config(&ca, &k.ledger_server_name, leaf)?;
     let mut ep =
         caphub_verify::ct::Endpoint::parse(url).map_err(|e| format!("--ledger-url: {e}"))?;
@@ -939,11 +1094,18 @@ fn run_inner(
     }
 
     // Record keys: the live box's verified attestation (current version).
-    let roots = vec![caphub_verify::attestation::aws_nitro_root_der().map_err(|e| e.to_string())?];
+    // the root of the signed box config bound to the activated release.
+    let roots = vec![att_root.der.clone()];
     let mut pins: Vec<PinnedRecordKey> = Vec::new();
     let mut nonce = [0u8; 32];
     aws_lc_rs::rand::fill(&mut nonce).map_err(|_| "no randomness".to_string())?;
-    match caphub_verify::live::fetch_attestation(&k.keys_host, 443, None, &nonce, timeout) {
+    match caphub_verify::live::fetch_attestation(
+        &k.keys_host,
+        443,
+        k.keys_connect.as_deref(),
+        &nonce,
+        timeout,
+    ) {
         Ok(f) => match caphub_verify::boxfile::pin_from_attestation(&f.response, &roots, log) {
             Ok(p) => pins.push(p),
             Err(e) => status.push(format!(
@@ -953,7 +1115,7 @@ fn run_inner(
         Err(e) => status.push(format!("live attestation not fetched: {e}")),
     }
 
-    // Historic record keys (watch-config `record_signers`): the ledger's own pins of earlier boots
+    // Historic record keys (watch-config `record_signers`): the ledger's own pins of earlier boots,
     // so records of switched-off versions still in the window can be checked.
     // Each is re-verified like the live pin (Nitro chain at its own timestamp, user_data binding,
     // activated PCR0); the relay is untrusted, and a signer that fails refuses the run.
@@ -983,6 +1145,31 @@ fn run_inner(
         let mut fetch = |p: &str| get_json(&ep, &cfg, p, timeout);
         read_ledger(&mut fetch, &pins, log, alarms)?
     };
+    // (l.1073): inclusion of every served box record that names an epoch, against
+    // the signed epoch roots in the public store. Without --public-store it is a named gap.
+    match (&k.public_store, &k.ledger_pin) {
+        (Some(s), Some(pin)) => {
+            let store = caphub_verify::ledger::public::Store::open(s, timeout)?;
+            let (proven, lines) = check_inclusion_claims(&store, pin, &read.claims, alarms)?;
+            status.push(format!(
+                "W-LED-12 inclusion: {proven} of {} box record(s) naming an epoch proven against signed epoch roots",
+                read.claims.len()
+            ));
+            if store.is_https() {
+                status.push("public store read over https".into());
+            } else {
+                status.push(
+                    "public store read from a directory: the https public-store path is not exercised here"
+                        .into(),
+                );
+            }
+            status.extend(lines);
+        }
+        _ => status.push(format!(
+            "W-LED-12 inclusion NOT CHECKED: no --public-store / --ledger-root-pin-file ({} box record(s) name an epoch)",
+            read.claims.len()
+        )),
+    }
     let (verified, head_at, unpinned, dropped_kms) =
         (read.verified, read.head_at, read.unpinned, read.dropped_kms);
     // A ledger_began_ms after this ledger's own first record would exempt events whose records ARE
@@ -1354,9 +1541,15 @@ mod ledger_tests {
             enrolled_servers: Default::default(),
             break_glass: vec![],
             break_glass_total: 0,
+            integrations: Default::default(),
             stray_keys: vec![],
             beyond_end: vec![],
             fresh: true,
+            releases: Default::default(),
+            dev_passed: vec![],
+            dev_runner_since: None,
+            last_off_all: None,
+            last_off_box_version: Default::default(),
             box_versions_off: Default::default(),
             // Activated at 0 and still live, as an activation entry opens a period.
             box_version_periods: pcrs
@@ -1380,21 +1573,21 @@ mod ledger_tests {
             ("bb".to_string(), vec![(5, None)]),
         ]
         .into();
-        assert_eq!(box_config_for_live(&rep, PINS).unwrap(), "c17");
+        assert_eq!(box_config_for_live(&rep, PINS).unwrap().0, "c17");
         // 13 live, 17 switched off: release 13's pin.
         rep.box_version_periods = [
             ("aa".to_string(), vec![(1, None)]),
             ("bb".to_string(), vec![(5, Some(9))]),
         ]
         .into();
-        assert_eq!(box_config_for_live(&rep, PINS).unwrap(), "c13");
+        assert_eq!(box_config_for_live(&rep, PINS).unwrap().0, "c13");
         // Both live: the newest activation.
         rep.box_version_periods = [
             ("aa".to_string(), vec![(1, None)]),
             ("bb".to_string(), vec![(5, None)]),
         ]
         .into();
-        assert_eq!(box_config_for_live(&rep, PINS).unwrap(), "c17");
+        assert_eq!(box_config_for_live(&rep, PINS).unwrap().0, "c17");
         // A live box version with no pin, or nothing live: refuse. The release seq is not the key.
         rep.activations[1].pcr0 = "cc".into();
         rep.box_version_periods = [
@@ -1408,6 +1601,46 @@ mod ledger_tests {
             "{e}"
         );
         rep.box_version_periods = Default::default();
+        assert!(box_config_for_live(&rep, PINS).is_err());
+    }
+
+    /// a live release's own `box_config_sha256` in the signed log
+    /// wins over the pin table, and binds even a PCR0 the table never heard of; an earlier
+    /// release (None) still falls back to the table.
+    #[test]
+    fn box_config_from_the_signed_release_wins_over_the_pin_table() {
+        use crate::watch::box_config_for_live;
+        const PINS: &[(&str, &str)] = &[("aa", "c13")];
+        let seen = |bc: Option<Hash32>| pb_releaselog::ReleaseSeen {
+            source_sha256: Hash32::of(b"s"),
+            images: vec![],
+            pcr0: Some("aa".into()),
+            box_config_sha256: bc,
+            box_main: None,
+        };
+        let mut rep = log_with(&["aa"]);
+        rep.activations[0].release_seq = 13;
+        rep.releases.insert(13, seen(Some(Hash32::of(b"cfg"))));
+        assert_eq!(
+            box_config_for_live(&rep, PINS).unwrap(),
+            (Hash32::of(b"cfg").0, true),
+            "a release that signs box_config_sha256 names it"
+        );
+        rep.releases.insert(13, seen(None));
+        assert_eq!(
+            box_config_for_live(&rep, PINS).unwrap(),
+            ("c13".to_string(), false),
+            "an earlier release: the pin table"
+        );
+        // An unpinned PCR0 is bound by its signed release alone.
+        let mut rep = log_with(&["dd"]);
+        rep.activations[0].release_seq = 14;
+        rep.releases.insert(14, seen(Some(Hash32::of(b"cfg14"))));
+        assert_eq!(
+            box_config_for_live(&rep, PINS).unwrap().0,
+            Hash32::of(b"cfg14").0
+        );
+        rep.releases.insert(14, seen(None));
         assert!(box_config_for_live(&rep, PINS).is_err());
     }
 
@@ -1429,7 +1662,7 @@ mod ledger_tests {
         let mut rep = log_with(&[R21]);
         rep.activations[0].release_seq = 21;
         rep.box_version_periods = [(R21.to_string(), vec![(23, None)])].into();
-        assert_eq!(box_config_for_live(&rep, pins).unwrap(), BC);
+        assert_eq!(box_config_for_live(&rep, pins).unwrap().0, BC);
         // The switch: the next release activated (its seq unknown here), release 21 switched off.
         let mut rep = log_with(&[R21, DEV7]);
         rep.activations[0].release_seq = 21;
@@ -1439,7 +1672,7 @@ mod ledger_tests {
             (DEV7.to_string(), vec![(100, None)]),
         ]
         .into();
-        assert_eq!(box_config_for_live(&rep, pins).unwrap(), BC);
+        assert_eq!(box_config_for_live(&rep, pins).unwrap().0, BC);
         // The following switch: the next release activated, the previous one switched off.
         const DEV8: &str = "140db43a670095bd9237568e96adac37cc535dd4031c3b0abd7369b9122d87424b8722c8d82e474be6995a6adfc9a0c5";
         let mut rep8 = log_with(&[R21, DEV7, DEV8]);
@@ -1452,7 +1685,7 @@ mod ledger_tests {
             (DEV8.to_string(), vec![(121, None)]),
         ]
         .into();
-        assert_eq!(box_config_for_live(&rep8, pins).unwrap(), BC);
+        assert_eq!(box_config_for_live(&rep8, pins).unwrap().0, BC);
         // Next: the box-config changed (bec5574, ledger.log_id), so the live pin changes.
         const DEV9: &str = "b946d24c7213e2b3df5d9abe5f6d4841ef99ba8fa89d4db805b5fedf21340f0dea60540089ecbdb0ebd125b2a8cd527f";
         let mut rep9 = log_with(&[R21, DEV7, DEV8, DEV9]);
@@ -1467,7 +1700,7 @@ mod ledger_tests {
         ]
         .into();
         assert_eq!(
-            box_config_for_live(&rep9, pins).unwrap(),
+            box_config_for_live(&rep9, pins).unwrap().0,
             "90b77ce1268597ed73434e55a4df64d774daf24873f6badd68f76a138dff45dd"
         );
         // Next, same box-config: the new activation selects its own pin.
@@ -1481,7 +1714,7 @@ mod ledger_tests {
         ]
         .into();
         assert_eq!(
-            box_config_for_live(&rep10, pins).unwrap(),
+            box_config_for_live(&rep10, pins).unwrap().0,
             "90b77ce1268597ed73434e55a4df64d774daf24873f6badd68f76a138dff45dd"
         );
         assert!(pins.iter().any(|(p, _)| *p == DEV10));
@@ -1496,7 +1729,7 @@ mod ledger_tests {
         ]
         .into();
         assert_eq!(
-            box_config_for_live(&rep11, pins).unwrap(),
+            box_config_for_live(&rep11, pins).unwrap().0,
             "00a8ec61912f0a1107362ddb8124ad3a40497eb60c514b2cef491e1fce3e7975"
         );
         // A release skipped, box-config changed again: 88c685c2.
@@ -1510,7 +1743,7 @@ mod ledger_tests {
         ]
         .into();
         assert_eq!(
-            box_config_for_live(&rep12, pins).unwrap(),
+            box_config_for_live(&rep12, pins).unwrap().0,
             "88c685c28e77d9ad3fcdee8b123224623cde7e0d813abb055431a43de31dcd8f"
         );
         // An activation of an unpinned PCR0 refuses (never falls back to another release's pin).
@@ -2087,5 +2320,62 @@ mod ledger_tests {
                 .any(|x| x.id == AlarmId::Led1 && x.detail == "box seq gap: 2 then 4"),
             "{alarms:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod inclusion_tests {
+    use super::*;
+
+    #[test]
+    fn formats_71_31_claims_are_read_from_served_rows() {
+        let h = |b: u8| format!("0x{}", hex::encode([b; 32]));
+        let row = serde_json::json!({"seq": 2, "tag": h(1), "leaf": h(2), "epoch": 2, "idx": 179});
+        let c = claim_of("s seq 2", &row).unwrap().unwrap();
+        assert_eq!((c.epoch, c.idx, c.tag, c.leaf), (2, 179, [1; 32], [2; 32]));
+        // Pending: no epoch yet (absent or null), never a claim and never a pass.
+        assert!(claim_of("p", &serde_json::json!({"seq": 1}))
+            .unwrap()
+            .is_none());
+        assert!(claim_of("p", &serde_json::json!({"seq": 1, "epoch": null}))
+            .unwrap()
+            .is_none());
+        // A row naming an epoch with an unreadable claim is refused (read_ledger alarms W-LED-12).
+        for bad in [
+            serde_json::json!({"epoch": 2, "idx": 1, "tag": h(1)}),
+            serde_json::json!({"epoch": 2, "tag": h(1), "leaf": h(2)}),
+            serde_json::json!({"epoch": 0, "idx": 1, "tag": h(1), "leaf": h(2)}),
+            serde_json::json!({"epoch": "2", "idx": 1, "tag": h(1), "leaf": h(2)}),
+            serde_json::json!({"epoch": 2, "idx": 1, "tag": hex::encode([1u8; 32]), "leaf": h(2)}),
+        ] {
+            assert!(claim_of("b", &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn formats_71_31_a_malformed_ledger_pin_fails_the_run_before_any_read() {
+        let d = std::env::temp_dir().join(format!("caphub-incl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let store =
+            caphub_verify::ledger::public::Store::open(d.to_str().unwrap(), Duration::from_secs(1))
+                .unwrap();
+        let pin: pb_formats::ledger::LedgerRootKeyPin = serde_json::from_value(serde_json::json!({
+            "v": 1, "log_id": "pb-ledger-dev-2",
+            "keys": [{"from_epoch": 1, "root_key_id": "00".repeat(32),
+                      "public_key": "AA", "kms_key_arn": "arn:aws:kms:eu-central-1:0:key/x"}]
+        }))
+        .unwrap();
+        let claims = vec![caphub_verify::ledger::public::Claim {
+            subject: "s seq 1".into(),
+            epoch: 1,
+            idx: 0,
+            tag: [1; 32],
+            leaf: [2; 32],
+        }];
+        let mut alarms = Vec::new();
+        // A malformed pin is refused before anything is read (exit 2, never a pass).
+        assert!(check_inclusion_claims(&store, &pin, &claims, &mut alarms).is_err());
+        assert!(alarms.is_empty());
     }
 }

@@ -1,6 +1,9 @@
-//! `caphub verify box` attestation checks. An all-zero
-//! fingerprint is refused; the live box must run an approved release.
-#![allow(dead_code, unused_imports)]
+//! `caphub verify box` attestation checks. Rules: SPEC "Checks the box runs" 1 (no all-zero
+//! fingerprint); the live box must run an approved release; the attestation root comes
+//! only from the signed box config.
+//!
+//! Part 1 uses dev-root fixtures (vectors/devroot: box-attest-seal's ephemeral-root documents,
+//! copied byte for byte). Part 2 builds documents with an ephemeral P-384 root for other cases.
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{EcdsaKeyPair, ECDSA_P384_SHA384_FIXED_SIGNING};
@@ -8,6 +11,179 @@ use caphub_verify::attestation::{verify_attestation, AttestRefusal, Expect, PCR_
 use ciborium::value::Value;
 use pb_formats::attestation::AttestationResponse;
 use pb_formats::common::{B64u, Hash32};
+
+// ---------- part 1: dev-root fixtures ----------
+
+const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/devroot");
+
+struct Fixtures {
+    root: Vec<u8>,
+    nonce: [u8; 32],
+    pcrs: [[u8; PCR_LEN]; 3],
+    at_ms: u64,
+    tls_spki_sha256: Hash32,
+}
+
+fn fixtures() -> Fixtures {
+    let m: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{DIR}/manifest.json")).unwrap()).unwrap();
+    let pem = std::fs::read(format!("{DIR}/root.pem")).unwrap();
+    let (_, p) = x509_parser::pem::parse_x509_pem(&pem).unwrap();
+    let nonce: [u8; 32] = B64u(m["nonce_b64u"].as_str().unwrap().into())
+        .decode()
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut pcrs = [[0u8; PCR_LEN]; 3];
+    for (i, h) in m["expected_pcrs_hex"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        pcrs[i].copy_from_slice(&hex::decode(h.as_str().unwrap()).unwrap());
+    }
+    let tls = std::fs::read(format!("{DIR}/tls_spki.der")).unwrap();
+    Fixtures {
+        root: p.contents,
+        nonce,
+        pcrs,
+        at_ms: m["verify_at_ms"].as_u64().unwrap(),
+        tls_spki_sha256: Hash32::of(&tls),
+    }
+}
+
+fn response(name: &str) -> AttestationResponse {
+    serde_json::from_slice(&std::fs::read(format!("{DIR}/response.{name}.json")).unwrap()).unwrap()
+}
+
+fn check(name: &str) -> Result<caphub_verify::attestation::Attested, AttestRefusal> {
+    let f = fixtures();
+    let roots = vec![f.root.clone()];
+    verify_attestation(
+        &response(name),
+        &Expect {
+            roots: &roots,
+            nonce: &f.nonce,
+            pcrs: &f.pcrs,
+            connection_spki_sha256: Some(&f.tls_spki_sha256),
+            at_ms: f.at_ms,
+        },
+    )
+}
+
+#[test]
+fn spec_formats_10_dev_root_valid_under_its_pinned_root_is_accepted() {
+    let a = check("valid").unwrap();
+    let f = fixtures();
+    assert_eq!(a.pcrs, f.pcrs);
+    assert_eq!(a.tls_spki_sha256, f.tls_spki_sha256);
+    assert_eq!(Hash32::of(&a.record_public_key), a.record_key_id);
+}
+
+#[test]
+fn spec_formats_71_193_claimed_root_is_never_trusted_and_must_match_ours() {
+    // The response's attestation_root_sha256 sits outside the signed document: it grants nothing
+    // (the document is verified against our pinned root), and a claim naming another root means
+    // the box runs another config, so it is refused.
+    let f = fixtures();
+    let ours = Hash32::of(&f.root);
+    for (claim, ok) in [(ours.clone(), true), (Hash32::of(b"other root"), false)] {
+        let mut resp = response("valid");
+        resp.attestation_root_sha256 = claim.clone();
+        let roots = vec![f.root.clone()];
+        let r = verify_attestation(
+            &resp,
+            &Expect {
+                roots: &roots,
+                nonce: &f.nonce,
+                pcrs: &f.pcrs,
+                connection_spki_sha256: Some(&f.tls_spki_sha256),
+                at_ms: f.at_ms,
+            },
+        );
+        if ok {
+            assert!(r.is_ok(), "{r:?}");
+        } else {
+            assert_eq!(r.unwrap_err(), AttestRefusal::RootClaim(claim.0.clone()));
+        }
+    }
+}
+
+#[test]
+fn spec_formats_10_nonce_mismatch_is_refused() {
+    assert_eq!(check("nonce_mismatch"), Err(AttestRefusal::Nonce));
+}
+
+#[test]
+fn spec_formats_10_other_root_is_refused() {
+    assert!(matches!(check("other_root"), Err(AttestRefusal::Chain(_))));
+}
+
+#[test]
+fn spec_formats_10_tampered_payload_is_refused() {
+    assert_eq!(check("tampered_payload"), Err(AttestRefusal::Signature));
+}
+
+#[test]
+fn spec_formats_10_wrong_record_key_is_refused() {
+    assert_eq!(check("wrong_record_key"), Err(AttestRefusal::RecordKey));
+}
+
+#[test]
+fn spec_watchers_live_box_pcr_differs_from_activated_release_is_refused() {
+    let f = fixtures();
+    let mut other = f.pcrs;
+    other[1][0] ^= 1;
+    let roots = vec![f.root.clone()];
+    let r = verify_attestation(
+        &response("valid"),
+        &Expect {
+            roots: &roots,
+            nonce: &f.nonce,
+            pcrs: &other,
+            connection_spki_sha256: None,
+            at_ms: f.at_ms,
+        },
+    );
+    assert_eq!(r, Err(AttestRefusal::PcrMismatch(1)));
+}
+
+#[test]
+fn spec_formats_10_tls_key_on_connection_must_match() {
+    let f = fixtures();
+    let roots = vec![f.root.clone()];
+    let wrong = Hash32::of(b"another certificate");
+    let r = verify_attestation(
+        &response("valid"),
+        &Expect {
+            roots: &roots,
+            nonce: &f.nonce,
+            pcrs: &f.pcrs,
+            connection_spki_sha256: Some(&wrong),
+            at_ms: f.at_ms,
+        },
+    );
+    assert_eq!(r, Err(AttestRefusal::TlsKeyConnection));
+}
+
+#[test]
+fn spec_formats_10_expired_leaf_is_refused() {
+    let f = fixtures();
+    let roots = vec![f.root.clone()];
+    let later = f.at_ms + 24 * 3600 * 1000;
+    let r = verify_attestation(
+        &response("valid"),
+        &Expect {
+            roots: &roots,
+            nonce: &f.nonce,
+            pcrs: &f.pcrs,
+            connection_spki_sha256: None,
+            at_ms: later,
+        },
+    );
+    assert!(matches!(r, Err(AttestRefusal::Chain(_))), "{r:?}");
+}
 
 // ---------- part 2: generated documents ----------
 
@@ -150,7 +326,7 @@ fn build(ca: &Ca, d: &Doc, nonce: &[u8; 32]) -> AttestationResponse {
         tls_spki_sha256: Hash32::of(b"tls spki"),
         record_key_id: Hash32::of(&record_key()),
         record_public_key: B64u::encode(&record_key()),
-        local_standin: false,
+        attestation_root_sha256: Hash32::of(&ca.root_der),
     }
 }
 
@@ -177,7 +353,7 @@ const N: [u8; 32] = [9u8; 32];
 const P: [[u8; PCR_LEN]; 3] = [[0xa1; PCR_LEN], [0xb2; PCR_LEN], [0xc3; PCR_LEN]];
 
 #[test]
-fn spec_formats_10_release_box_document_is_accepted_without_local() {
+fn spec_formats_10_release_box_document_is_accepted() {
     let ca = ca();
     let a = run(&ca, &build(&ca, &good_doc(&N, &P), &N), &N, &P).unwrap();
     assert_eq!(a.module_id, "i-test-enc");
@@ -326,6 +502,24 @@ fn spec_formats_10_embedded_aws_nitro_root_matches_published_fingerprint() {
         c.subject().to_string(),
         "C=US, O=Amazon, OU=AWS, CN=aws.nitro-enclaves"
     );
+}
+
+#[test]
+fn spec_formats_10_dev_root_fixture_does_not_chain_to_aws_root() {
+    let f = fixtures();
+    let roots = vec![caphub_verify::attestation::aws_nitro_root_der().unwrap()];
+    // The AWS root never accepts a dev-root document (the default root).
+    let r = verify_attestation(
+        &response("valid"),
+        &Expect {
+            roots: &roots,
+            nonce: &f.nonce,
+            pcrs: &f.pcrs,
+            connection_spki_sha256: None,
+            at_ms: f.at_ms,
+        },
+    );
+    assert!(matches!(r, Err(AttestRefusal::Chain(_))));
 }
 
 // ---------- check time, nonce binding, PCR indices ----------

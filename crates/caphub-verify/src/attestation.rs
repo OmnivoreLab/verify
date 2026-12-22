@@ -1,4 +1,4 @@
-//! Box attestation check: the live box runs an approved release.
+//! Box attestation check (SPEC "Checks the box runs" 1, "Watchers: Live box").
 //!
 //! Accept an `AttestationResponse` only if:
 //! - the document is a COSE_Sign1 (untagged or tag 18) whose protected header is exactly ES384,
@@ -55,11 +55,16 @@ pub enum AttestRefusal {
     TlsKeyConnection,
     #[error("record key does not match user_data / record_key_id")]
     RecordKey,
+    /// The box reports (outside the signed document) a different attestation root than the one
+    /// we verified it against: its measured config is not the config we bound.
+    #[error("the box reports attestation root {0}, not the root we verified against")]
+    RootClaim(String),
 }
 
 /// What the caller requires.
 pub struct Expect<'a> {
-    /// Pinned roots (DER): the AWS Nitro Enclaves root.
+    /// Pinned roots (DER): the attestation root of the signed box config (
+    /// default the AWS Nitro Enclaves root).
     pub roots: &'a [Vec<u8>],
     /// Our own random nonce for this request.
     pub nonce: &'a [u8; NONCE_LEN],
@@ -399,6 +404,7 @@ pub fn verify_attestation(
     {
         return Err(AttestRefusal::RecordKey);
     }
+    root_claim_matches(resp, exp.roots)?;
     Ok(Attested {
         module_id: doc.module_id,
         timestamp_ms: doc.timestamp_ms,
@@ -407,6 +413,27 @@ pub fn verify_attestation(
         record_key_id: rk,
         record_public_key,
     })
+}
+
+/// The response's `attestation_root_sha256` is never trusted (the document is verified against
+/// OUR pinned roots); a claim naming another root means the box runs some other config: refuse.
+pub fn root_claim_matches(
+    resp: &AttestationResponse,
+    roots: &[Vec<u8>],
+) -> Result<(), AttestRefusal> {
+    if roots
+        .iter()
+        .any(|r| Hash32::of(r) == resp.attestation_root_sha256)
+    {
+        return Ok(());
+    }
+    Err(AttestRefusal::RootClaim(crate::cli::clean(
+        resp.attestation_root_sha256
+            .0
+            .chars()
+            .take(64)
+            .collect::<String>(),
+    )))
 }
 
 /// SHA-256 over the DER of the AWS Nitro Enclaves Root-G1 certificate, as AWS publishes it

@@ -102,7 +102,7 @@ pub fn verify_box_file<'p, T: BoxSigned + Clone>(
 }
 
 /// Makes a pin from a stored attestation: the document is re-verified at
-/// its own signed timestamp against `roots`; `user_data` binds
+/// its own signed timestamp against `roots` (the signed box config's root); `user_data` binds
 /// SHA-256(record_public_key); and its PCR0 must be activated in the verified release log. Whether a
 /// given file still counts after an off switch is decided per file (`verify_stored_box_file`).
 pub fn pin_from_attestation(
@@ -119,6 +119,7 @@ pub fn pin_from_attestation(
         .map_err(|_| BoxFileError::Pin("document is not base64url".into()))?;
     let doc = verify_document(&doc_bytes, roots, CheckTime::DocumentTimestamp)
         .map_err(BoxFileError::Attestation)?;
+    crate::attestation::root_claim_matches(resp, roots).map_err(BoxFileError::Attestation)?;
     let ud = doc
         .user_data
         .as_deref()

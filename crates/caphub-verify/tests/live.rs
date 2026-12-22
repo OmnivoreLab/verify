@@ -121,7 +121,7 @@ impl Nsm {
             tls_spki_sha256: tls_spki_sha256.clone(),
             record_key_id: Hash32::of(&record_key),
             record_public_key: B64u::encode(&record_key),
-            local_standin: false,
+            attestation_root_sha256: Hash32::of(&self.root_der),
         }
     }
 }

@@ -90,6 +90,9 @@ fn release_body() -> EntryBody {
         images: vec![],
         pcrs: Some(pcrs()),
         build_record: None,
+        // every box release past ceiling 0 (any fixture log) names its config and box-main.
+        box_config_sha256: Some(Hash32::of(b"box config")),
+        box_main: Some(box_main()),
     }
 }
 
@@ -270,7 +273,7 @@ fn a_valid_entry_landing_first_needs_a_resign() {
 
 #[test]
 fn a_key_with_only_delete_markers_is_free() {
-    // A marker-only key counts as free.
+    // A key holding only delete markers counts as free.
     let t = Team::new();
     let (store, root) = genesis_log(&t, "marker");
     store
@@ -390,7 +393,7 @@ fn add_signature_refuses_what_readers_would() {
 
 #[test]
 fn keygen_writes_two_private_copies_outside_git() {
-    // Activation and KMS record rules.
+    // Two private copies, both outside the git checkout.
     let d = tmp("keygen");
     let (a, b) = (d.join("engineer-1.key"), d.join("usb-engineer-1.key"));
     let k = keys::keygen("engineer-1", &a, &b).unwrap();
@@ -550,7 +553,11 @@ fn cfg_draft(log: &str, arns: &[&str]) -> Vec<u8> {
         "served_keys_host": "keys.example",
         "openbao_ca_pem": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
         "rulebook_mode_a_kms_arns": arns,
-        "aws": {"region": "eu-central-1", "signing_bucket_lock": lock},
+        "aws": {"region": "eu-central-1", "signing_bucket_lock": lock, "roots_pem": amazon_roots_pem()},
+        // pb_releaselog::box_config_refusal off the dev-only root: this log's root, the
+        // AWS Nitro root and Amazon Root CA 1-4 (tests use the test log root Hash32::of(b"root")).
+        "release_log_trust_root_sha256": Hash32::of(b"root").0,
+        "attestation": {"root_pem": NITRO_ROOT_PEM},
     }))
     .unwrap()
 }
@@ -596,6 +603,7 @@ fn release_from_manifests() {
                 trust_root: &root,
                 box_config: &cfg,
                 previous_mode_a: None,
+                box_main: Some(box_main()),
             })
         };
     let EntryBody::Release {
@@ -1445,6 +1453,7 @@ fn pcr0_allow_scripts() {
             .env("RELEASELOG_MIRROR", d.join("m"))
             .env("RELEASELOG_SYNC", "")
             .env("TRUST_ROOT_FILE", d.join("root"))
+            .env("BOX_CONFIG_FILE", d.join("box-config.json"))
             .env("ALLOW_FILE", &allow)
             .env("STUB_CONTENT", content)
             .env("STUB_EXIT", exit)
@@ -1511,12 +1520,14 @@ fn release_text_fields_are_plain() {
             version,
             source_sha256: Hash32::of(b"src"),
             manifests: &ms,
-            enclave_image: None,
+            // a `box` image is measured (PCRs from its manifest).
+            enclave_image: Some("box"),
             build_record: build_record.map(String::from),
             log: LogName::Dev,
             trust_root: &root,
             box_config: &cfg,
             previous_mode_a: None,
+            box_main: Some(box_main()),
         })
     };
     assert!(r("box", "1.2.3+rc.1", Some("https://example.test/build/1")).is_ok());
@@ -2044,6 +2055,7 @@ fn release_manifests_must_match_the_committed_box_config() {
             trust_root: &root,
             box_config: cfg,
             previous_mode_a: prev,
+            box_main: Some(box_main()),
         })
     };
     assert!(r(&ms, &cfg, None).is_ok());
@@ -2314,6 +2326,9 @@ fn cli_writes_the_v029_release_files() {
             "box-config".into(),
             "--log".into(),
             "dev".into(),
+            // The config is checked under the log's TRUST ROOT (cfg_draft names Hash32::of(b"root")).
+            "--trust-root".into(),
+            Hash32::of(b"root").0,
         ];
         a.extend(["--draft".into(), p(draft), "--out".into(), p(out)]);
         if let Some(x) = prev {
@@ -2497,5 +2512,1234 @@ fn formats_71_118_writer_compliance_length_depends_on_the_log() {
         (Dev, "years", 1, true),
     ] {
         assert_eq!(ok(log, k, n), want, "{log:?} {k} {n}");
+    }
+}
+
+// ---- the release command calls pb-releaselog's dev gate ----
+
+fn dev_team() -> Team {
+    let mut t = Team::new();
+    t.keys.push((key("dev-runner"), Role::DevRunner));
+    t
+}
+
+fn img(name: &str, d: &str) -> pb_formats::releaselog::ImageRef {
+    pb_formats::releaselog::ImageRef {
+        name: name.into(),
+        digest: format!("sha256:{}", Hash32::of(d.as_bytes()).0),
+        inputs_sha256: Hash32::of(format!("in-{d}").as_bytes()),
+    }
+}
+
+fn counts(
+    passed: u64,
+    failed: u64,
+    skipped: u64,
+    not_run: u64,
+) -> pb_formats::releaselog::TestCounts {
+    pb_formats::releaselog::TestCounts {
+        passed,
+        failed,
+        skipped,
+        not_run,
+    }
+}
+
+fn dev_passed(
+    src: &[u8],
+    images: Vec<pb_formats::releaselog::ImageRef>,
+    c: pb_formats::releaselog::TestCounts,
+) -> EntryBody {
+    EntryBody::DevPassed {
+        source_sha256: Hash32::of(src),
+        images,
+        box_standin_fingerprint: Some("sha256:standin".into()),
+        standin_images: Some(vec![pb_formats::releaselog::StandinImage {
+            name: "box".into(),
+            digest: "sha256:standin".into(),
+        }]),
+        box_main: None,
+        dev_log_id: Hash32::of(b"dev log"),
+        suite_sha256: Hash32::of(b"suite"),
+        counts: c,
+    }
+}
+
+/// A dev_passed for releases that sign box_config_sha256: no stand-in fields, ALL images, and box_main for the box.
+fn dev_passed_v2(
+    src: &[u8],
+    images: Vec<pb_formats::releaselog::ImageRef>,
+    c: pb_formats::releaselog::TestCounts,
+) -> EntryBody {
+    match dev_passed(src, images, c) {
+        EntryBody::DevPassed {
+            source_sha256,
+            images,
+            dev_log_id,
+            suite_sha256,
+            counts,
+            ..
+        } => EntryBody::DevPassed {
+            source_sha256,
+            images,
+            box_standin_fingerprint: None,
+            standin_images: None,
+            box_main: Some(box_main()),
+            dev_log_id,
+            suite_sha256,
+            counts,
+        },
+        _ => unreachable!(),
+    }
+}
+
+fn rel(
+    src: &[u8],
+    images: Vec<pb_formats::releaselog::ImageRef>,
+    pcrs_: Option<Pcrs>,
+) -> EntryBody {
+    // a box release (PCRs or a `box` image, pb-releaselog's definition) past ceiling 0
+    // names its config and box-main; `rel_bare` keeps the pre-#4 shape for the permanent negative.
+    let is_box = pcrs_.is_some()
+        || images
+            .iter()
+            .any(|i| i.name == pb_releaselog::BOX_IMAGE_NAME);
+    match rel_bare(src, images, pcrs_) {
+        EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            ..
+        } => EntryBody::Release {
+            component,
+            version,
+            commit,
+            source_sha256,
+            images,
+            pcrs,
+            build_record,
+            box_config_sha256: is_box.then(|| Hash32::of(b"box config")),
+            box_main: is_box.then(box_main),
+        },
+        _ => unreachable!(),
+    }
+}
+
+/// A release without box_config_sha256/box_main (the shape before the box-fields ceiling).
+fn rel_bare(
+    src: &[u8],
+    images: Vec<pb_formats::releaselog::ImageRef>,
+    pcrs_: Option<Pcrs>,
+) -> EntryBody {
+    EntryBody::Release {
+        component: "pb".into(),
+        version: "2.3.0".into(),
+        commit: "0".repeat(40),
+        source_sha256: Hash32::of(src),
+        images,
+        pcrs: pcrs_,
+        build_record: None,
+        box_config_sha256: None,
+        box_main: None,
+    }
+}
+
+/// Appends `body` signed by `ids`; Ok(seq) if readers apply it, Err otherwise.
+fn append(
+    t: &Team,
+    store: &LocalStore,
+    root: &Hash32,
+    body: EntryBody,
+    ids: &[&str],
+) -> Result<u64, PublishError> {
+    let view = LogView::read(store, root).unwrap();
+    let mut e = draft::next(&view, body, T0).unwrap();
+    t.sign(&mut e, ids);
+    match publish(store, root, &e)? {
+        Published::Landed { seq, .. } => Ok(seq),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+fn gate(store: &LocalStore, root: &Hash32, body: &EntryBody) -> Result<(), String> {
+    let r = LogView::read(store, root).unwrap().report().unwrap();
+    kinds::admission(&r, body).map_err(|e| e.to_string())
+}
+
+#[test]
+fn formats_71_161_run_staging_needs_an_admitting_dev_passed() {
+    let t = dev_team();
+    let (store, root) = genesis_log(&t, "dev-gate");
+    let eng = ["engineer-1", "engineer-2"];
+    let svc = append(
+        &t,
+        &store,
+        &root,
+        rel(b"src", vec![img("api", "a1")], None),
+        &eng,
+    )
+    .unwrap();
+    let boxed = append(
+        &t,
+        &store,
+        &root,
+        rel(
+            b"src",
+            vec![img("box", "b1"), img("api", "a1")],
+            Some(pcrs()),
+        ),
+        &eng,
+    )
+    .unwrap();
+    // A measured release without a `box` image: readers keep it (no retroactive rule), the gate refuses it.
+    let unboxed = append(
+        &t,
+        &store,
+        &root,
+        rel(b"src", vec![img("api", "a1")], Some(pcrs())),
+        &eng,
+    )
+    .unwrap();
+    let run = |s: u64| EntryBody::RunStaging { release_seq: s };
+    let refused_with = |b: &EntryBody, m: &str| {
+        let e = gate(&store, &root, b).expect_err(m);
+        assert!(e.contains("run_staging refused") && e.contains(m), "{e}");
+    };
+    refused_with(&run(99), "not a valid release");
+    refused_with(&run(svc), "no dev_passed");
+    refused_with(&run(unboxed), "stand-in images malformed");
+
+    // dev_passed entries that readers refuse never admit anything: wrong signer, any non-zero
+    // failed/skipped/not_run, nothing passed.
+    let ok_imgs = || vec![img("api", "a1")];
+    assert!(
+        append(
+            &t,
+            &store,
+            &root,
+            dev_passed(b"src", ok_imgs(), counts(9, 0, 0, 0)),
+            &["staging-runner"]
+        )
+        .is_err(),
+        "non-Kd signer"
+    );
+    assert!(
+        append(
+            &t,
+            &store,
+            &root,
+            dev_passed(b"src", ok_imgs(), counts(9, 0, 0, 0)),
+            &["engineer-1"]
+        )
+        .is_err(),
+        "non-Kd signer"
+    );
+    for c in [
+        counts(9, 1, 0, 0),
+        counts(9, 0, 1, 0),
+        counts(9, 0, 0, 1),
+        counts(0, 0, 0, 0),
+    ] {
+        assert!(
+            append(
+                &t,
+                &store,
+                &root,
+                dev_passed(b"src", ok_imgs(), c.clone()),
+                &["dev-runner"]
+            )
+            .is_err(),
+            "{c:?}"
+        );
+    }
+    refused_with(&run(svc), "no dev_passed");
+
+    // Source mismatch, image mismatch.
+    append(
+        &t,
+        &store,
+        &root,
+        dev_passed(b"other", ok_imgs(), counts(9, 0, 0, 0)),
+        &["dev-runner"],
+    )
+    .unwrap();
+    refused_with(&run(svc), "no dev_passed");
+    append(
+        &t,
+        &store,
+        &root,
+        dev_passed(b"src", vec![img("api", "a2")], counts(9, 0, 0, 0)),
+        &["dev-runner"],
+    )
+    .unwrap();
+    refused_with(&run(svc), "tested other images");
+
+    // A matching one admits both: the box image is left out of the comparison.
+    let dev = append(
+        &t,
+        &store,
+        &root,
+        dev_passed(b"src", ok_imgs(), counts(9, 0, 0, 0)),
+        &["dev-runner"],
+    )
+    .unwrap();
+    assert_eq!(gate(&store, &root, &run(svc)), Ok(()));
+    // PERMANENT NEGATIVE (signing-box #4): an earlier (stand-in) dev_passed no
+    // longer admits a box release that carries box_main; only a dev_passed for releases that sign box_config_sha256, whose box_main
+    // matches does (every non-box image digest-exact, the box by box-main).
+    refused_with(&run(boxed), "tested other images");
+    append(
+        &t,
+        &store,
+        &root,
+        dev_passed_v2(
+            b"src",
+            vec![img("box", "b2"), img("api", "a1")],
+            counts(9, 0, 0, 0),
+        ),
+        &["dev-runner"],
+    )
+    .unwrap();
+    assert_eq!(gate(&store, &root, &run(boxed)), Ok(()));
+    let rep = LogView::read(&store, &root).unwrap().report().unwrap();
+    assert_eq!(rep.dev_gate(svc), Ok(dev));
+
+    // Off switches after dev_passed: a tenant scope blocks nothing, BoxVersion blocks that box
+    // release only, All blocks everything.
+    let off = |scope| EntryBody::OffSwitch {
+        scope,
+        reason_code: "drill".into(),
+    };
+    append(
+        &t,
+        &store,
+        &root,
+        off(SwitchScope::Tenant {
+            tenant: Hash32::of(b"t-1"),
+        }),
+        &["watcher-off"],
+    )
+    .unwrap();
+    assert_eq!(gate(&store, &root, &run(svc)), Ok(()));
+    append(
+        &t,
+        &store,
+        &root,
+        off(SwitchScope::BoxVersion { pcr0: pcrs().pcr0 }),
+        &["watcher-off"],
+    )
+    .unwrap();
+    refused_with(&run(boxed), "off switch");
+    assert_eq!(gate(&store, &root, &run(svc)), Ok(()));
+    append(&t, &store, &root, off(SwitchScope::All), &["watcher-off"]).unwrap();
+    refused_with(&run(svc), "off switch");
+}
+
+// The log decides, for the release command too. A log that never registered Kd
+// (prod, or staging before Kd) is not gated: run_staging needs no dev_passed, exactly as the
+// installer. The box-image rule still applies there. A log with Kd is gated (above).
+#[test]
+fn formats_71_169_a_log_without_kd_is_not_gated() {
+    let t = Team::new();
+    let (store, root) = genesis_log(&t, "no-kd");
+    let rep = LogView::read(&store, &root).unwrap().report().unwrap();
+    assert_eq!(rep.dev_runner_since, None);
+    let eng = ["engineer-1", "engineer-2"];
+    let svc = append(
+        &t,
+        &store,
+        &root,
+        rel(b"src", vec![img("api", "a1")], None),
+        &eng,
+    )
+    .unwrap();
+    assert_eq!(
+        gate(&store, &root, &EntryBody::RunStaging { release_seq: svc }),
+        Ok(())
+    );
+    let e = gate(
+        &store,
+        &root,
+        &rel(b"src", vec![img("api", "a1")], Some(pcrs())),
+    )
+    .unwrap_err();
+    assert!(e.contains("release refused"), "{e}");
+
+    // The same entries on a log with Kd in its genesis: gated.
+    let t = dev_team();
+    let (store, root) = genesis_log(&t, "with-kd");
+    let rep = LogView::read(&store, &root).unwrap().report().unwrap();
+    assert_eq!(rep.dev_runner_since, Some(1));
+    let svc = append(
+        &t,
+        &store,
+        &root,
+        rel(b"src", vec![img("api", "a1")], None),
+        &eng,
+    )
+    .unwrap();
+    let e = gate(&store, &root, &EntryBody::RunStaging { release_seq: svc }).unwrap_err();
+    assert!(
+        e.contains("run_staging refused") && e.contains("no dev_passed"),
+        "{e}"
+    );
+}
+
+#[test]
+fn formats_71_162_release_needs_exactly_one_box_image_when_measured() {
+    let t = dev_team();
+    let (store, root) = genesis_log(&t, "box-image");
+    let refused = |b: EntryBody| {
+        let e = gate(&store, &root, &b).expect_err("refused");
+        assert!(e.contains("release refused"), "{e}");
+    };
+    refused(rel(b"s", vec![img("api", "a")], Some(pcrs())));
+    refused(rel(
+        b"s",
+        vec![img("box", "b"), img("box", "c")],
+        Some(pcrs()),
+    ));
+    refused(rel(b"s", vec![img("box", "b"), img("api", "a")], None));
+    refused(rel(
+        b"s",
+        vec![
+            img("box", "b"),
+            img("pb-box-client", "c"),
+            img("pb-box-client", "d"),
+        ],
+        Some(pcrs()),
+    ));
+    assert_eq!(
+        gate(
+            &store,
+            &root,
+            &rel(
+                b"s",
+                vec![img("box", "b"), img("pb-box-client", "c")],
+                Some(pcrs())
+            )
+        ),
+        Ok(())
+    );
+    // PERMANENT NEGATIVE (signing-box #4): the same box release without
+    // box_config_sha256/box_main, valid before #4, is refused past the ceiling.
+    let e = gate(
+        &store,
+        &root,
+        &rel_bare(
+            b"s",
+            vec![img("box", "b"), img("pb-box-client", "c")],
+            Some(pcrs()),
+        ),
+    )
+    .expect_err("a box release without its fields is refused");
+    assert!(e.contains("box_config_sha256"), "{e}");
+    assert_eq!(
+        gate(&store, &root, &rel(b"s", vec![img("api", "a")], None)),
+        Ok(())
+    );
+}
+
+/// The CLI refuses at every step a run_staging without dev_passed: draft, add (a hand-made
+/// draft), check and publish (a draft signed elsewhere).
+#[test]
+fn formats_71_161_cli_refuses_run_staging_at_every_step() {
+    let t = dev_team();
+    let name = "cli-dev-gate";
+    let (store, root) = genesis_log(&t, name);
+    let dir = std::env::temp_dir().join(format!("caphub-release-{name}-{}", std::process::id()));
+    let svc = append(
+        &t,
+        &store,
+        &root,
+        rel(b"src", vec![img("api", "a1")], None),
+        &["engineer-1", "engineer-2"],
+    )
+    .unwrap();
+    let out = tmp("cli-dev-gate-out");
+    let p = |f: &str| out.join(f).display().to_string();
+    let log = [
+        "--store".to_string(),
+        dir.display().to_string(),
+        "--trust-root".to_string(),
+        root.0.clone(),
+    ];
+    let seq = svc.to_string();
+    let mut draft_args: Vec<String> = vec!["draft".into()];
+    draft_args.extend(log.iter().cloned());
+    draft_args.extend([
+        "--out".into(),
+        p("d.json"),
+        "run-staging".into(),
+        "--release-seq".into(),
+        seq.clone(),
+    ]);
+    let e = sign_owned(draft_args).expect_err("draft");
+    assert!(e.1.contains("run_staging refused"), "{e:?}");
+    assert!(!out.join("d.json").exists());
+
+    // A hand-made draft (as from an older tool) is refused when signed, checked and published.
+    let view = LogView::read(&store, &root).unwrap();
+    let mut d = draft::next(&view, EntryBody::RunStaging { release_seq: svc }, T0).unwrap();
+    draft::write(&out.join("d.json"), &d).unwrap();
+    let k = out.join("engineer-1.key");
+    // Any key file: the refusal comes before the signer is even looked up.
+    keys::keygen("engineer-1", &k, &out.join("engineer-1.usb.key")).unwrap();
+    let mut add: Vec<String> = vec![
+        "add".into(),
+        "--draft".into(),
+        p("d.json"),
+        "--expect-signing-sha256".into(),
+        hash_of(&out.join("d.json")),
+        "--key".into(),
+        k.display().to_string(),
+    ];
+    add.extend(log.iter().cloned());
+    let e = sign_owned(add).expect_err("add");
+    assert!(e.1.contains("run_staging refused"), "{e:?}");
+    t.sign(&mut d, &["engineer-1", "engineer-2"]);
+    draft::write(&out.join("signed.json"), &d).unwrap();
+    let mut check: Vec<String> = vec!["check".into(), "--draft".into(), p("signed.json")];
+    check.extend(log.iter().cloned());
+    let e = sign_owned(check).expect_err("check");
+    assert!(e.1.contains("run_staging refused"), "{e:?}");
+    let mut publ: Vec<String> = vec![
+        "publish".into(),
+        "--draft".into(),
+        p("signed.json"),
+        "--resign-out".into(),
+        p("r.json"),
+    ];
+    publ.extend(log.iter().cloned());
+    let e = sign_owned(publ).expect_err("publish");
+    assert!(e.1.contains("run_staging refused"), "{e:?}");
+    assert_eq!(
+        LogView::read(&store, &root)
+            .unwrap()
+            .report()
+            .unwrap()
+            .head_seq,
+        svc,
+        "nothing landed"
+    );
+}
+
+// (release's request): a server_enroll readers APPLY but that enrols nothing
+// (already_enrolled, key_in_use) passes the dry-run, and `sign check` must say it takes no effect.
+#[test]
+fn formats_71_26_check_warns_on_an_enrolment_that_enrols_nothing() {
+    use aws_lc_rs::encoding::AsDer;
+    use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
+    let spki = |_: u8| {
+        let kp = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).unwrap();
+        B64u::encode(kp.public_key().as_der().unwrap().as_ref())
+    };
+    let (k1, k2) = (spki(1), spki(2));
+    let t = Team::new();
+    let (store, root) = genesis_log(&t, "enrol-noop");
+    let eng = ["engineer-1", "engineer-2"];
+    let dry = |body: EntryBody| {
+        let view = LogView::read(&store, &root).unwrap();
+        let mut e = draft::next(&view, body, T0).unwrap();
+        t.sign(&mut e, &eng);
+        view.dry_run(&draft::bytes(&e).unwrap(), T0 + 1)
+            .expect("readers apply it")
+    };
+    // A first enrolment takes effect: no warning.
+    let first = kinds::server_enroll("pb-box-client", "172.24.200.10", &k1).unwrap();
+    assert_eq!(crate::log::no_effect_warning(&dry(first.clone())), None);
+    append(&t, &store, &root, first.clone(), &eng).unwrap();
+    // The same server again, and another server with the same key: valid, enrol nothing.
+    let w = crate::log::no_effect_warning(&dry(first)).expect("already enrolled warns");
+    assert!(
+        w.contains("already_enrolled") && w.contains("pb-box-client"),
+        "{w}"
+    );
+    let other = kinds::server_enroll("pb-other", "172.24.200.30", &k1).unwrap();
+    let w = crate::log::no_effect_warning(&dry(other)).expect("key in use warns");
+    assert!(w.contains("key_in_use") && w.contains("pb-other"), "{w}");
+    // A new server with its own key takes effect; revoking a server that is not enrolled does not.
+    let fresh = kinds::server_enroll("pb-other", "172.24.200.30", &k2).unwrap();
+    assert_eq!(crate::log::no_effect_warning(&dry(fresh)), None);
+    let w = crate::log::no_effect_warning(&dry(kinds::server_revoke("pb-nobody").unwrap()))
+        .expect("revoke of a server that is not enrolled warns");
+    assert!(w.contains("not_enrolled"), "{w}");
+}
+
+/// A well-formed box-main for box releases in tests.
+fn box_main() -> pb_formats::releaselog::BoxMain {
+    pb_formats::releaselog::BoxMain {
+        sha256: Hash32::of(b"box-main exe"),
+        arch: "x86_64-unknown-linux-gnu".into(),
+        inputs_sha256: Hash32::of(b"box-main inputs"),
+        features: vec!["nitro".into()],
+    }
+}
+
+#[test]
+fn formats_71_186_box_release_names_its_config_and_box_main() {
+    use crate::kinds::{release, LogName, ReleaseInput};
+    let root = Hash32::of(b"root");
+    let cfg = dev_cfg();
+    let r = |ms: &[pb_formats::releaselog::BuildManifest],
+             bm: Option<pb_formats::releaselog::BoxMain>| {
+        release(&ReleaseInput {
+            component: "box",
+            version: "0.3.0",
+            source_sha256: Hash32::of(b"src"),
+            manifests: ms,
+            enclave_image: ms.iter().any(|m| m.image == "box").then_some("box"),
+            build_record: None,
+            log: LogName::Dev,
+            trust_root: &root,
+            box_config: &cfg,
+            previous_mode_a: None,
+            box_main: bm,
+        })
+    };
+    let boxes = vec![manifest("box", &root), manifest("door", &root)];
+    let EntryBody::Release {
+        box_config_sha256,
+        box_main: got,
+        ..
+    } = r(&boxes, Some(box_main())).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        box_config_sha256,
+        Some(Hash32::of(&cfg)),
+        "the committed config's sha256"
+    );
+    assert_eq!(got, Some(box_main()));
+    let e = r(&boxes, None).unwrap_err().to_string();
+    assert!(e.contains("--box-main"), "{e}");
+    let other = vec![manifest("door", &root)];
+    let e = r(&other, Some(box_main())).unwrap_err().to_string();
+    assert!(e.contains("box release only"), "{e}");
+    let EntryBody::Release {
+        box_config_sha256,
+        box_main: got,
+        ..
+    } = r(&other, None).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (box_config_sha256, got),
+        (None, None),
+        "a non-box release carries neither"
+    );
+    // A malformed box-main is refused by pb-releaselog's own rule.
+    let mut bad = box_main();
+    bad.arch = "x86 64".into();
+    assert!(r(&boxes, Some(bad)).is_err());
+}
+
+/// The AWS Nitro Enclaves root (public), as caphub-verify embeds it.
+const NITRO_ROOT_PEM: &str =
+    include_str!("../../caphub-verify/roots/aws-nitro-enclaves-root-g1.pem");
+
+/// Amazon Root CA 1-4 (public), concatenated, as a staging/prod box config pins them.
+fn amazon_roots_pem() -> String {
+    (1..=4)
+        .map(|n| {
+            std::fs::read_to_string(format!(
+                "{}/../caphub-verify/tests/vectors/amazon-roots/AmazonRootCA{n}.pem",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn formats_71_194_signing_a_box_release_needs_its_config_with_exactly_amazon_roots() {
+    use crate::kinds::{release, LogName, ReleaseInput};
+    use caphub_verify::awsroots::release_box_config_gate as gate;
+    let root = Hash32::of(b"root");
+    let draft_for = |cfg: &[u8]| {
+        release(&ReleaseInput {
+            component: "box",
+            version: "0.3.0",
+            source_sha256: Hash32::of(b"src"),
+            manifests: &[manifest("box", &root)],
+            enclave_image: Some("box"),
+            build_record: None,
+            log: LogName::Dev,
+            trust_root: &root,
+            box_config: cfg,
+            previous_mode_a: None,
+            box_main: Some(box_main()),
+        })
+    };
+    let cfg = dev_cfg();
+    let body = draft_for(&cfg).unwrap();
+    gate(&body, &root, Some(&cfg)).unwrap();
+    let e = gate(&body, &root, None).unwrap_err();
+    assert!(e.contains("--box-config FILE"), "{e}");
+    let e = gate(&body, &root, Some(b"{}")).unwrap_err();
+    assert!(e.contains("is not this Release's box config"), "{e}");
+    // PERMANENT NEGATIVE (staging package): a box config that adds the gate's CA to the Amazon
+    // roots, drafted for a non-dev-only log, is refused by the signing command's own compiled pin.
+    let gate_ca = include_str!("../../caphub-verify/tests/vectors/devroot/root.pem");
+    let mut v: serde_json::Value = serde_json::from_slice(&cfg).unwrap();
+    v["aws"]["roots_pem"] = format!("{}{gate_ca}", amazon_roots_pem()).into();
+    let bad = serde_json::to_vec_pretty(&v).unwrap();
+    // Drafting already refuses it (pb-releaselog's shared create-time rule)...
+    let e = draft_for(&bad).unwrap_err().to_string();
+    assert!(e.contains("Amazon Root CA 1-4"), "{e}");
+    // ...and the signing gate's own compiled pin refuses a body that names it anyway.
+    let mut bad_body = body.clone();
+    if let EntryBody::Release {
+        box_config_sha256, ..
+    } = &mut bad_body
+    {
+        *box_config_sha256 = Some(Hash32::of(&bad));
+    }
+    let e = gate(&bad_body, &root, Some(&bad)).unwrap_err();
+    assert!(e.contains("Amazon Root CA 1-4"), "{e}");
+    let staging = Hash32("f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9".into());
+    assert!(gate(&bad_body, &staging, Some(&bad)).is_err());
+    // A non-box entry takes no --box-config.
+    let door = release(&ReleaseInput {
+        component: "door",
+        version: "0.3.0",
+        source_sha256: Hash32::of(b"src"),
+        manifests: &[manifest("door", &root)],
+        enclave_image: None,
+        build_record: None,
+        log: LogName::Dev,
+        trust_root: &root,
+        box_config: &cfg,
+        previous_mode_a: None,
+        box_main: None,
+    })
+    .unwrap();
+    gate(&door, &root, None).unwrap();
+    assert!(gate(&door, &root, Some(&cfg))
+        .unwrap_err()
+        .contains("only for a Release"));
+}
+
+/// A box config for log root `root` (64 hex) that passes the final shared rule (signing-box
+/// d3c61b9) on any log, with `edit` applied to it.
+fn rule_cfg(root: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+    let mut v = serde_json::json!({
+        "log": "dev",
+        "release_log_trust_root_sha256": root,
+        "attestation": {"root_pem": NITRO_ROOT_PEM},
+        "aws": {
+            "region": "eu-central-1",
+            "kms_host": "kms.eu-central-1.amazonaws.com",
+            "roots_pem": amazon_roots_pem(),
+        },
+        "listeners": {"keys": {"kind": "vsock", "port": 5000}},
+        "outbound": [{"via": {"kind": "vsock", "port": 8000}}],
+    });
+    edit(&mut v);
+    serde_json::to_vec(&v).unwrap()
+}
+
+#[test]
+fn formats_71_194_box_config_rule_is_keyed_on_the_trust_root() {
+    use crate::kinds::box_config_check as check;
+    const STAGING: &str = "f1402fc97f2adecbdf446f69bb8ccf0ec60003acd2c45a2d70732ae51b0f59b9";
+    // Test data only (no library constant holds the dev-only root; only a dev-log build
+    // gives it anything, so the dev-only expectations below follow `dev`).
+    let devonly_hex = "37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4";
+    let staging = Hash32(STAGING.into());
+    let devonly = Hash32(devonly_hex.into());
+    let dev = pb_releaselog::is_dev_log(&devonly);
+    let dev_root = include_str!("../../caphub-verify/tests/vectors/devroot/root.pem");
+    assert!(
+        check(&staging, &rule_cfg(STAGING, |_| {})).is_ok(),
+        "the AWS shape passes"
+    );
+    // Off a dev-log build the dev-only root named in a config is itself refused.
+    assert_eq!(
+        check(&devonly, &rule_cfg(devonly_hex, |_| {})).is_ok(),
+        dev,
+        "and on dev-only (dev {dev})"
+    );
+    // PERMANENT NEGATIVES on staging's (and a prod-like) root; allowed only under dev-only's root,
+    // where the config names the dev-only log.
+    type Edit = fn(&mut serde_json::Value, &str);
+    let devonly_only: Vec<(&str, Edit)> = vec![
+        ("non-AWS attestation root", |v, r| {
+            v["attestation"]["root_pem"] = r.into()
+        }),
+        ("gate CA in the AWS roots", |v, r| {
+            v["aws"]["roots_pem"] = format!("{}{r}", amazon_roots_pem()).into()
+        }),
+        ("gate CA as the AWS roots", |v, r| {
+            v["aws"]["roots_pem"] = r.into()
+        }),
+        ("three Amazon roots", |v, _| {
+            let p = amazon_roots_pem();
+            let cut = p.match_indices("-----BEGIN").nth(3).unwrap().0;
+            v["aws"]["roots_pem"] = p[..cut].into()
+        }),
+    ];
+    for (what, edit) in &devonly_only {
+        let e = check(&staging, &rule_cfg(STAGING, |v| edit(v, dev_root)))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("box config refused"), "{what}: {e}");
+        let prod = Hash32::of(b"prod");
+        assert!(
+            check(&prod, &rule_cfg(&prod.0, |v| edit(v, dev_root))).is_err(),
+            "{what} on prod"
+        );
+        // PERMANENT NEGATIVE without dev-log.
+        let under = check(&devonly, &rule_cfg(devonly_hex, |v| edit(v, dev_root))).is_ok();
+        assert_eq!(under, dev, "{what} under dev-only (dev {dev})");
+    }
+    // Refused on EVERY log (final box design: no stand-in, no source/endpoint, vsock only).
+    let everywhere: Vec<(&str, Edit)> = vec![
+        ("stand-in key", |v, _| v["standin"] = serde_json::json!({})),
+        ("source key", |v, _| {
+            v["attestation"]["source"] = "device".into()
+        }),
+        ("endpoint key", |v, _| {
+            v["attestation"]["endpoint"] = "/run/nsm.sock".into()
+        }),
+        ("no attestation", |v, _| {
+            v.as_object_mut().unwrap().remove("attestation");
+        }),
+        ("dev TLS CA", |v, _| v["aws"]["extra_ca_pem"] = "x".into()),
+        ("non-Amazon host", |v, _| {
+            v["aws"]["kms_host"] = "gate.internal".into()
+        }),
+        ("roots as a list", |v, _| {
+            v["aws"]["roots_pem"] = serde_json::json!([amazon_roots_pem()])
+        }),
+        ("tcp listener", |v, _| {
+            v["listeners"]["keys"]["kind"] = "tcp".into()
+        }),
+        ("vsock with addr", |v, _| {
+            v["outbound"][0]["via"]["addr"] = "10.0.0.1:443".into()
+        }),
+    ];
+    for (what, edit) in &everywhere {
+        for (root, hex) in [(&staging, STAGING), (&devonly, devonly_hex)] {
+            let e = check(root, &rule_cfg(hex, |v| edit(v, dev_root)))
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("box config refused"), "{what} under {hex}: {e}");
+        }
+    }
+    // The config names its log: staging's config is refused for the dev-only log and vice versa.
+    assert!(check(&devonly, &rule_cfg(STAGING, |_| {})).is_err());
+    assert!(check(&staging, &rule_cfg(devonly_hex, |_| {})).is_err());
+    assert!(check(&staging, b"[1]").is_err(), "not an object");
+    // And through `draft release`: refused before anything else is read.
+    let bad = rule_cfg(STAGING, |v| v["attestation"]["root_pem"] = dev_root.into());
+    let e = crate::kinds::release(&crate::kinds::ReleaseInput {
+        component: "box",
+        version: "0.3.0",
+        source_sha256: Hash32::of(b"src"),
+        manifests: &[manifest("box", &staging)],
+        enclave_image: Some("box"),
+        build_record: None,
+        log: crate::kinds::LogName::Dev,
+        trust_root: &staging,
+        box_config: &bad,
+        previous_mode_a: None,
+        box_main: Some(box_main()),
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("AWS Nitro root"), "{e}");
+}
+
+// ---------- an entry this build cannot read: off switches go on, everything else waits for a void_entry ----------
+
+/// Stores an entry with a field this build cannot read, chained onto `prev` (seq, hash) and signed over its exact
+/// bytes; returns its stored hash.
+fn put_later(
+    t: &Team,
+    store: &LocalStore,
+    root: &Hash32,
+    prev: (u64, &Hash32),
+    ids: &[&str],
+) -> Hash32 {
+    let log = store
+        .entry("entries/000000000001.json")
+        .unwrap()
+        .bytes
+        .unwrap();
+    let log_id = pb_releaselog::parse_entry(&log).unwrap().log_id;
+    assert_eq!(Hash32::of(&log), *root);
+    let mut e = serde_json::json!({"v": 1, "log_id": log_id, "seq": prev.0 + 1, "prev_hash": prev.1,
+        "created_at": T0, "signatures": [],
+        "body": {"kind": "server_revoke", "server_id": ids.join("-"), "a_later_field": 1}});
+    let msg = pb_formats::canonical::canonical_bytes(&e).unwrap();
+    let sigs: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            serde_json::json!({"signer": id, "alg": "ml-dsa65",
+                "sig": B64u::encode(&t.k(id).sign(&msg).unwrap())})
+        })
+        .collect();
+    e["signatures"] = sigs.into();
+    let bytes = pb_formats::canonical::canonical_bytes(&e).unwrap();
+    for k in 1.. {
+        if store
+            .put_if_absent(&pb_releaselog::entry_key(k), &bytes)
+            .unwrap()
+            == Put::Created
+        {
+            break;
+        }
+    }
+    Hash32::of(&bytes)
+}
+
+/// The key file of a test key.
+fn key_file(dir: &std::path::Path, id: &str) -> String {
+    use std::os::unix::fs::OpenOptionsExt;
+    let seed = hex::decode(Hash32::of(id.as_bytes()).0).unwrap();
+    let f = serde_json::json!({"v": 1, "id": id, "alg": SigAlg::MlDsa65, "seed": B64u::encode(&seed),
+        "public_key": B64u::encode(key(id).public_key())});
+    let p = dir.join(format!("{id}.key"));
+    let out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&p)
+        .unwrap();
+    serde_json::to_writer(out, &f).unwrap();
+    p.display().to_string()
+}
+
+/// The exit code of each step of one draft (draft, add, check, publish); the first failure other than 9 ends it.
+fn steps(
+    store: &LocalStore,
+    root: &Hash32,
+    dir: &std::path::Path,
+    kind: &[&str],
+    id: &str,
+) -> Vec<(u8, String)> {
+    let s = |f: &str| dir.join(f).display().to_string();
+    let (d, resign, mirror) = (
+        s("draft.json"),
+        s("resign.json"),
+        store.dir().display().to_string(),
+    );
+    let log = ["--store", mirror.as_str(), "--trust-root", root.0.as_str()];
+    let k = key_file(dir, id);
+    let mut out = Vec::new();
+    for step in ["draft", "add", "check", "publish"] {
+        let hash = if step == "add" {
+            hash_of(&dir.join("draft.json"))
+        } else {
+            String::new()
+        };
+        let r = match step {
+            "draft" => sign(&[&["draft", "--out", &d][..], &log, kind].concat()),
+            "add" => sign(
+                &[
+                    &[
+                        "add",
+                        "--draft",
+                        &d,
+                        "--expect-signing-sha256",
+                        &hash,
+                        "--key",
+                        &k,
+                    ][..],
+                    &log,
+                ]
+                .concat(),
+            ),
+            "check" => sign(&[&["check", "--draft", &d][..], &log].concat()),
+            _ => sign(
+                &[
+                    &["publish", "--draft", &d, "--resign-out", &resign][..],
+                    &log,
+                ]
+                .concat(),
+            ),
+        };
+        let r = r.err().unwrap_or_default();
+        let go_on = r.0 == 0 || r.0 == crate::cli::EXIT_HALT_PARTIAL;
+        out.push(r);
+        if !go_on {
+            break;
+        }
+    }
+    out
+}
+
+const OFF: [&str; 5] = ["off", "--scope", "all", "--reason-code", "drill"];
+
+fn codes(steps: &[(u8, String)]) -> Vec<u8> {
+    steps.iter().map(|(c, _)| *c).collect()
+}
+
+#[test]
+fn an_off_switch_after_an_unreadable_entry_works_and_never_exits_0() {
+    let t = Team::new();
+    let (store, root) = genesis_log(&t, "off-partial");
+    let bad = put_later(&t, &store, &root, (1, &root), &["engineer-1"]);
+    let off = kinds::off_switch(SwitchScope::All, "drill").unwrap();
+    let v = LogView::read(&store, &root).unwrap();
+    let line = crate::cli::partial_off(&v, &off).unwrap();
+    assert!(
+        line.starts_with("THIS OFF SWITCH MAY NOT REACH EVERY BOX: "),
+        "{line}"
+    );
+    assert!(
+        line.contains(&bad.0) && line.contains("PRIVATE HALT COMMAND"),
+        "{line}"
+    );
+
+    let got = steps(&store, &root, &tmp("off-partial-files"), &OFF, "manager-1");
+    assert_eq!(codes(&got), [9, 9, 9, 9], "{got:?}");
+    let v = LogView::read(&store, &root).unwrap();
+    assert_eq!(v.report().unwrap().switched_off, [SwitchScope::All]);
+    assert!(v.unsettled().is_some(), "one key settles nothing");
+}
+
+#[test]
+fn an_off_switch_on_a_readable_log_exits_0() {
+    let t = Team::new();
+    let (store, root) = genesis_log(&t, "off-plain");
+    let got = steps(&store, &root, &tmp("off-plain-files"), &OFF, "manager-1");
+    assert_eq!(codes(&got), [0, 0, 0, 0], "{got:?}");
+}
+
+#[test]
+fn publishing_an_off_switch_that_an_unreadable_entry_overtook_exits_9() {
+    let t = Team::new();
+    let (store, root) = genesis_log(&t, "off-overtaken");
+    let off = kinds::off_switch(SwitchScope::All, "drill").unwrap();
+    let mut e = draft::next(&LogView::read(&store, &root).unwrap(), off, T0).unwrap();
+    t.sign(&mut e, &["manager-1"]);
+    put_later(&t, &store, &root, (1, &root), &["engineer-1"]);
+    let d = tmp("off-overtaken-files");
+    let s = |f: &str| d.join(f).display().to_string();
+    draft::write(&d.join("off.json"), &e).unwrap();
+    let mirror = store.dir().display().to_string();
+    let (code, _) = sign(&[
+        "publish",
+        "--draft",
+        &s("off.json"),
+        "--resign-out",
+        &s("r.json"),
+        "--store",
+        &mirror,
+        "--trust-root",
+        &root.0,
+    ])
+    .unwrap_err();
+    assert_eq!(code, crate::cli::EXIT_HALT_PARTIAL);
+}
+
+#[test]
+fn other_kinds_wait_for_a_void_entry_naming_the_unreadable_one() {
+    let t = Team::new();
+    let (store, root) = genesis_log(&t, "void-first");
+    let on = ["on", "--scope", "all"];
+    let void = |h: &Hash32| EntryBody::VoidEntry {
+        stored_sha256: h.clone(),
+        reason: "a stolen key".into(),
+    };
+    // A draft file made elsewhere, signed by 2 engineers: the codes of add (by a third), check and publish.
+    let run = |body: EntryBody, name: &str| -> Vec<(u8, String)> {
+        let d = tmp(name);
+        let mut e = draft::next(&LogView::read(&store, &root).unwrap(), body, T0).unwrap();
+        t.sign(&mut e, &["engineer-1", "engineer-2"]);
+        draft::write(&d.join("draft.json"), &e).unwrap();
+        let s = |f: &str| d.join(f).display().to_string();
+        let (f, resign, k) = (
+            s("draft.json"),
+            s("resign.json"),
+            key_file(&d, "engineer-3"),
+        );
+        let mirror = store.dir().display().to_string();
+        let log = ["--store", mirror.as_str(), "--trust-root", root.0.as_str()];
+        let hash = hash_of(&d.join("draft.json"));
+        [
+            &[
+                "add",
+                "--draft",
+                &f,
+                "--expect-signing-sha256",
+                &hash,
+                "--key",
+                &k,
+            ][..],
+            &["check", "--draft", &f][..],
+            &["publish", "--draft", &f, "--resign-out", &resign][..],
+        ]
+        .iter()
+        .map(|a| sign(&[*a, &log[..]].concat()).err().unwrap_or_default())
+        .collect()
+    };
+    let got = run(void(&root), "void-nothing");
+    assert_eq!(codes(&got), [1, 1, 1]);
+    assert!(got[0].1.contains("nothing to declare void"), "{got:?}");
+
+    let bad = put_later(&t, &store, &root, (1, &root), &["engineer-1"]);
+    let got = steps(&store, &root, &tmp("void-first-on"), &on, "engineer-1");
+    assert_eq!(codes(&got), [1]);
+    assert!(
+        got[0].1.contains(&bad.0) && got[0].1.contains("void_entry"),
+        "{got:?}"
+    );
+    let on_body = kinds::on_switch(SwitchScope::All);
+    assert_eq!(codes(&run(on_body.clone(), "void-first-body")), [1, 1, 1]);
+    assert_eq!(
+        codes(&run(void(&root), "void-other")),
+        [1, 1, 1],
+        "names another object"
+    );
+
+    let got = run(void(&bad), "void-good");
+    assert_eq!(codes(&got), [0, 0, 0], "{got:?}");
+    assert!(LogView::read(&store, &root).unwrap().unsettled().is_none());
+    assert_eq!(codes(&run(on_body.clone(), "void-after")), [0, 0, 0]);
+
+    // The key writes on: its holder can be taken out of the key set without a void_entry first, and nothing else.
+    let v = LogView::read(&store, &root).unwrap();
+    let (seq, head) = v.head().unwrap();
+    put_later(&t, &store, &root, (seq, &head.clone()), &["engineer-1"]);
+    assert_eq!(codes(&run(on_body, "keyset-on")), [1, 1, 1]);
+    let mut members = t.members();
+    let stolen = members.iter_mut().find(|m| m.id == "engineer-1").unwrap();
+    stolen.public_key = B64u::encode(key("engineer-1-new").public_key());
+    let (body, _) = kinds::key_set(&v, members).unwrap();
+    assert_eq!(codes(&run(body, "keyset")), [0, 0, 0]);
+    assert!(
+        LogView::read(&store, &root).unwrap().unsettled().is_some(),
+        "a void_entry still has to come"
+    );
+}
+
+// ---------- only a release that signs its box config can be activated ----------
+
+#[test]
+fn activation_needs_a_release_that_signs_its_box_config() {
+    let t = Team::new();
+    let (store, root) = genesis_log(&t, "activate-config");
+    let seq = append(
+        &t,
+        &store,
+        &root,
+        release_body(),
+        &["engineer-1", "engineer-2"],
+    )
+    .unwrap();
+    let body = EntryBody::Activation {
+        release_seq: seq,
+        pcr0: pcrs().pcr0,
+        fast_lane: false,
+        reason: None,
+    };
+    let good = LogView::read(&store, &root).unwrap().report().unwrap();
+    assert!(kinds::admission(&good, &body).is_ok());
+    // A log this old cannot be made here (readers refuse such a release past the ceiling), so the report is edited;
+    // the real one is in `cli_sign_old_release.rs`.
+    for (config, main) in [(false, true), (true, false), (false, false)] {
+        let mut r = good.clone();
+        let seen = r.releases.get_mut(&seq).unwrap();
+        if !config {
+            seen.box_config_sha256 = None;
+        }
+        if !main {
+            seen.box_main = None;
+        }
+        let e = kinds::admission(&r, &body).unwrap_err().to_string();
+        assert!(
+            e.contains(&format!("release {seq} signs no box config")),
+            "{config} {main}: {e}"
+        );
+        // Nothing else about that release is refused by this rule.
+        let off = kinds::off_switch(SwitchScope::All, "x").unwrap();
+        assert!(kinds::admission(&r, &off).is_ok());
+    }
+}
+
+// ---------- integrations ----------
+
+/// An integration readers accept (its TLS root is only DER-shaped).
+fn integration_body() -> EntryBody {
+    use pb_formats::integration::*;
+    EntryBody::Integration {
+        integration: Box::new(Integration {
+            exchange: pb_formats::Exchange::Bybit,
+            hosts: vec![IntegrationHost {
+                api: "api.exchange.example".into(),
+                private_stream: None,
+                tls_roots: vec![B64u::encode(&[0x30, 1, 1])],
+            }],
+            settle_window_ms: 15_000,
+            recv_window_ms: None,
+            not_definite: vec![],
+            refuse_permissions: vec!["withdraw".into()],
+        }),
+    }
+}
+
+#[test]
+fn staging_runs_and_passes_an_integration_and_nothing_else_takes_its_seq() {
+    // A log with a dev runner: no dev_passed can exist for an integration, and none is asked for.
+    let t = dev_team();
+    let (store, root) = genesis_log(&t, "staging-integration");
+    let eng = ["engineer-1", "engineer-2"];
+    let seq = append(&t, &store, &root, integration_body(), &eng).unwrap();
+    let out = tmp("staging-integration-out");
+    let path = |f: &str| out.join(f).display().to_string();
+    std::fs::write(out.join("report"), b"all passed").unwrap();
+    let (dir, report, seq) = (
+        store.dir().display().to_string(),
+        path("report"),
+        seq.to_string(),
+    );
+    let log = ["--store", dir.as_str(), "--trust-root", root.0.as_str()];
+    let draft = |f: &str, kind: &[&str]| {
+        let out = path(f);
+        sign(&[&["draft", "--out", &out][..], &log, kind].concat())
+    };
+    let publish = |f: &str, ids: &[&str]| {
+        let mut e = draft::read(&out.join(f)).unwrap();
+        t.sign(&mut e, ids);
+        draft::write(&out.join(f), &e).unwrap();
+        let (d, r) = (path(f), path("resign.json"));
+        sign(&[&["publish", "--draft", &d, "--resign-out", &r][..], &log].concat())
+    };
+    draft("run.json", &["run-staging", "--release-seq", &seq]).unwrap();
+    publish("run.json", &eng).unwrap();
+    draft(
+        "passed.json",
+        &["staging-passed", "--release-seq", &seq, "--report", &report],
+    )
+    .unwrap();
+    publish("passed.json", &["staging-runner"]).unwrap();
+    assert_eq!(LogView::read(&store, &root).unwrap().head().unwrap().0, 4);
+
+    for kind in ["run-production", "watcher-version", "activate"] {
+        let (code, msg) = draft("r.json", &[kind, "--release-seq", &seq]).expect_err(kind);
+        assert_eq!(code, crate::cli::EXIT_REFUSED, "{kind}");
+        assert_eq!(
+            msg,
+            format!("seq {seq} is not a valid release entry"),
+            "{kind}"
+        );
+    }
+    // A seq that is neither a release nor an integration.
+    for kind in [
+        &["run-staging", "--release-seq", "3"][..],
+        &["staging-passed", "--release-seq", "3", "--report", &report],
+    ] {
+        let (code, msg) = draft("r.json", kind).expect_err("seq 3");
+        assert_eq!(code, crate::cli::EXIT_REFUSED);
+        assert_eq!(msg, "seq 3 is not a valid release entry");
     }
 }

@@ -1,0 +1,19 @@
+{
+  "cases": {
+    "recipient_doc.cbor": "raw COSE_Sign1 with public_key = tls_spki.der bytes (Recipient shape), nonce 0x44*32",
+    "response.nonce_mismatch.json": "refuse: nonce differs from document nonce / caller nonce",
+    "response.other_root.json": "refuse: does not chain to root.pem",
+    "response.tampered_payload.json": "refuse: COSE signature",
+    "response.valid.json": "accept under root.pem (the response flag is not read)",
+    "response.wrong_record_key.json": "refuse: SHA-256(record_public_key) != user_data[32..64]"
+  },
+  "description": "Dev-root attestation fixtures: an ephemeral non-AWS root. Verify with root.pem pinned. Leaf is valid 3 hours: verify at verify_at_ms, not at wall-clock time.",
+  "expected_pcrs_hex": [
+    "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b",
+    "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+  ],
+  "nonce_b64u": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+  "user_data_hex": "6df4649fb083a9e457ea8b443cb8551749b4934293abc2d5d7b0912505f083c7d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9",
+  "verify_at_ms": 1796664914146
+}

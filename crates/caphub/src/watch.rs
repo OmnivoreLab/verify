@@ -18,7 +18,7 @@
 //!
 //! Output: one JSON object per alarm on stdout, then one summary object naming what did not run
 //! or ran only in part. Exit: 0 no alarm, 3 alarms, 1 a HALT (an alarm whose action is HALT or
-//! that carries a halt scope), 2 could not run.
+//! that carries a halt scope), 2 could not run, 6 this watcher is too old to read the release log.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -27,6 +27,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use base64::Engine;
+use caphub_verify::cli::EXIT_READER_TOO_OLD;
 use caphub_verify::publog;
 use caphub_watch::alarm::{Action, Alarm, AlarmId, HaltScope};
 use caphub_watch::digest::{DigestFile, DigestKey, LogFile};
@@ -66,6 +67,14 @@ pub struct OnceArgs {
     /// release/box-config.<log>.json (accounts, roles, signing bucket).
     #[arg(long)]
     box_config: PathBuf,
+    /// DEV-ONLY LOG ONLY (refused for every log of this build): the PCR0 → box-config sha256 pins,
+    /// read from this file INSTEAD of the ones built into this release. For a dev box whose
+    /// PCR0 does not measure its config, bound only by an unsigned dev build manifest. Every run
+    /// names the file's sha256 and "box-config provenance UNSIGNED (dev build manifest only)"
+    /// first and last, in the summary, and as a not_run gap. Refused for the dev and prod logs.
+    /// JSON: {"pins":[{"box_config_sha256":"<64 hex>","pcr0":"<96 hex>"}],"v":1}.
+    #[arg(long)]
+    box_config_pin_file: Option<PathBuf>,
     /// The reviewed watch.<log>.json (deployers, slack).
     #[arg(long)]
     watch_config: PathBuf,
@@ -136,14 +145,166 @@ struct WatchConfig {
 
 pub fn run(c: WatchCmd) -> ExitCode {
     match c {
-        WatchCmd::Once(a) => match once(&a) {
-            Ok(code) => ExitCode::from(code),
-            Err(e) => {
+        WatchCmd::Once(mut a) => {
+            let err = |e: String| {
                 eprintln!("caphub watch: {}", caphub_verify::cli::clean(e));
                 ExitCode::from(EXIT_ERROR)
+            };
+            // Dev configuration (dev-only log only) is checked and read ONCE, before any network
+            // call: the bytes named are the bytes used.
+            let (file_pins, banners) = match dev_config(&mut a) {
+                Ok(d) => d,
+                Err(e) => return err(e),
+            };
+            for b in &banners {
+                eprintln!("{b}");
             }
-        },
+            let code = match once(&a, file_pins.as_ref(), &banners) {
+                Ok(code) => ExitCode::from(code),
+                Err(e) => err(e),
+            };
+            for b in &banners {
+                eprintln!("{b}");
+            }
+            code
+        }
     }
+}
+
+/// The dev-only flags, refused for every log this build knows: the box-config
+/// pin file, the AWS endpoint and its CA (dev-only log only), the ledger pin and public store. Returns the box-config
+/// pins and one banner line per flag in use; the parsed endpoint and root go into `a.kms`.
+fn dev_config(a: &mut OnceArgs) -> Result<(Option<FilePins>, Vec<String>), String> {
+    let mut banners = Vec::new();
+    let file_pins = match &a.box_config_pin_file {
+        None => None,
+        Some(p) => Some(read_box_config_pin_file(a.log, p)?),
+    };
+    if let Some(fp) = &file_pins {
+        banners.push(fp.line.clone());
+    }
+    if let Some(url) = a.kms.aws_endpoint.clone() {
+        devonly_only(a.log, "--aws-endpoint")?;
+        let ca_path = a
+            .kms
+            .aws_endpoint_ca
+            .clone()
+            .ok_or("--aws-endpoint needs --aws-endpoint-ca")?;
+        let ca = read_capped(&ca_path, 64 << 10)?;
+        let ep = caphub_s3::aws_json::Endpoint::new(&url, &ca)?;
+        banners.push(format!(
+            "aws endpoint: {} (dev-only log only), NOT AWS; TLS trusts only CA FILE {}",
+            ep.base,
+            hex::encode(Sha256::digest(&ca))
+        ));
+        a.kms.endpoint = Some(ep);
+    }
+    // root check: any log (no pin is built in yet), always named.
+    if let Some(p) = a.kms.ledger_root_pin_file.clone() {
+        let bytes = read_capped(&p, 64 << 10)?;
+        // l.538: canonical LedgerRootKeyPin bytes plus exactly one "\n", checked byte-exact.
+        let pin = caphub_verify::ledger::pins::parse_pin_file(&bytes)
+            .map_err(|e| format!("{}: ledger root key pin file refused: {e}", p.display()))?;
+        caphub_verify::ledger::epoch::check_pin(&pin)
+            .map_err(|e| format!("{}: ledger root key pin: {e}", p.display()))?;
+        banners.push(caphub_verify::cli::pin_file_line(&bytes));
+        a.kms.ledger_pin = Some(pin);
+    }
+    if let Some(s) = &a.kms.public_store {
+        let st = caphub_verify::ledger::public::Store::open(s, std::time::Duration::from_secs(30))?;
+        banners.push(format!(
+            "public store: {} ({})",
+            s.chars().take(200).collect::<String>(),
+            if st.is_https() { "https" } else { "directory" }
+        ));
+    }
+    Ok((file_pins, banners))
+}
+
+/// The exact provenance words every run with a box-config pin file prints.
+pub(crate) const BOX_CONFIG_UNSIGNED: &str =
+    "box-config provenance UNSIGNED (dev build manifest only)";
+
+/// Box-config pins read from `--box-config-pin-file` (dev logs only), with the line naming them.
+#[derive(Debug)]
+pub(crate) struct FilePins {
+    pub(crate) pins: Vec<(String, String)>,
+    pub(crate) line: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinFile {
+    v: u32,
+    pins: Vec<PinFileEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinFileEntry {
+    pcr0: String,
+    box_config_sha256: String,
+}
+
+/// Dev-only configuration is keyed on the log's TRUST ROOT
+/// being the dev-only root, never on the log name ("dev" is staging's log). pb-releaselog
+/// decides, and only a dev-log build has a dev-only root at all.
+pub(crate) fn is_devonly_root(log: publog::Log) -> bool {
+    log.trust_root()
+        .is_some_and(|r| pb_releaselog::is_dev_log(&pb_formats::common::Hash32(r.to_string())))
+}
+
+/// Dev-only configuration is accepted for the dev-only log ONLY:
+/// never for the dev log (what staging runs) or prod.
+pub(crate) fn devonly_only(log: publog::Log, flag: &str) -> Result<(), String> {
+    if is_devonly_root(log) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{flag} is for the dev-only log only (refused for the {} log)",
+            log.name()
+        ))
+    }
+}
+
+/// Reads and strictly checks a box-config pin file: dev-only log only, v 1, at
+/// least one pin, lowercase-hex PCR0 (96) and sha256 (64), no PCR0 twice. Fails closed.
+pub(crate) fn read_box_config_pin_file(log: publog::Log, p: &Path) -> Result<FilePins, String> {
+    devonly_only(log, "--box-config-pin-file")?;
+    let raw = read_capped(p, 64 << 10)?;
+    let f: PinFile = serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", p.display()))?;
+    if f.v != 1 {
+        return Err(format!("{}: unknown version {}", p.display(), f.v));
+    }
+    if f.pins.is_empty() {
+        return Err(format!("{}: no pins", p.display()));
+    }
+    let lower_hex = |s: &str, n: usize| {
+        s.len() == n
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pins = Vec::new();
+    for e in f.pins {
+        if !lower_hex(&e.pcr0, 96) || !lower_hex(&e.box_config_sha256, 64) {
+            return Err(format!(
+                "{}: a pin needs a 96-hex pcr0 and a 64-hex box_config_sha256 (lowercase)",
+                p.display()
+            ));
+        }
+        if !seen.insert(e.pcr0.clone()) {
+            return Err(format!("{}: pcr0 {} pinned twice", p.display(), e.pcr0));
+        }
+        pins.push((e.pcr0, e.box_config_sha256));
+    }
+    Ok(FilePins {
+        pins,
+        line: format!(
+            "box-config pin: FILE {}, not the built-in pins; {BOX_CONFIG_UNSIGNED}",
+            hex::encode(Sha256::digest(&raw))
+        ),
+    })
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T, String> {
@@ -333,12 +494,43 @@ pub(crate) fn box_config_pins(log: publog::Log) -> &'static [(&'static str, &'st
     }
 }
 
-/// The box-config pin of the live box version: the PCR0 of the newest activation whose version
-/// the log still allows. No live activation, or a live PCR0 without a pin, refuses.
-pub(crate) fn box_config_for_live(
+/// the attestation root of a run from its (already release-bound)
+/// box config under the log's trust root `tr`. A release-named config (`dev13`: named by its release's
+/// signed box_config_sha256) that fails pb-releaselog's shared rule or our compiled Amazon Root
+/// CA 1-4 pin is signed and live: W-REL-8, and the root is then judged by the root rule alone (a
+/// non-AWS root off the dev-only log is still refused outright). The trust root is always the
+/// log's own (built in, never a flag); tests pass throwaway roots here.
+pub(crate) fn judge_box_config(
+    tr: &pb_formats::common::Hash32,
+    bc_raw: &[u8],
+    bc_sha256: &str,
+    dev13: bool,
+) -> Result<(caphub_verify::attroot::AttestationRoot, Option<Alarm>), String> {
+    match caphub_verify::attroot::root_from_config(bc_raw, tr, dev13) {
+        Ok(r) => Ok((r, None)),
+        Err(e) if dev13 => {
+            let alarm = Alarm {
+                id: AlarmId::Rel8,
+                subject: format!("box config {bc_sha256}"),
+                detail: e,
+                halt: None,
+            };
+            Ok((
+                caphub_verify::attroot::root_from_config(bc_raw, tr, false)?,
+                Some(alarm),
+            ))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The box-config of the live box version: the newest activation whose version the log still
+/// allows; its release's signed box_config_sha256 (`true`) or, for an earlier release without it, its pin
+/// (`false`). No live activation, or an earlier release's live PCR0 without a pin, refuses.
+pub(crate) fn box_config_for_live<P: AsRef<str>, H: AsRef<str>>(
     rep: &pb_releaselog::LogReport,
-    pins: &[(&'static str, &'static str)],
-) -> Result<&'static str, String> {
+    pins: &[(P, H)],
+) -> Result<(String, bool), String> {
     let live = live_versions(rep);
     let act = rep
         .activations
@@ -346,9 +538,18 @@ pub(crate) fn box_config_for_live(
         .filter(|a| live.contains(&a.pcr0))
         .max_by_key(|a| a.seq)
         .ok_or("the release log has no live activation: no box-config to judge with")?;
+    // a box release that signs box_config_sha256 names its config's sha256 in the signed log
+    // itself; that binding wins over any pin table.
+    if let Some(h) = rep
+        .releases
+        .get(&act.release_seq)
+        .and_then(|r| r.box_config_sha256.as_ref())
+    {
+        return Ok((h.0.clone(), true));
+    }
     pins.iter()
-        .find(|(p, _)| *p == act.pcr0)
-        .map(|(_, h)| *h)
+        .find(|(p, _)| p.as_ref() == act.pcr0)
+        .map(|(_, h)| (h.as_ref().to_string(), false))
         .ok_or_else(|| {
             format!(
                 "no box-config pin for the live box version {} (release {}): refusing to judge",
@@ -851,7 +1052,7 @@ fn live_versions(rep: &pb_releaselog::LogReport) -> BTreeSet<String> {
         .collect()
 }
 
-fn once(a: &OnceArgs) -> Result<u8, String> {
+fn once(a: &OnceArgs, file_pins: Option<&FilePins>, banners: &[String]) -> Result<u8, String> {
     let now_ms = a.now_ms.unwrap_or_else(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -865,20 +1066,66 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
         serde_json::from_slice(&bc_raw).map_err(|e| format!("{}: {e}", a.box_config.display()))?;
     // The deployed box-config must be the one baked into the activated release: a locally edited
     // copy could blind the account checks. Fails closed.
-    // Here: one of this log's release pins (it is used to read S3 before the log is verified);
-    // once the log verifies: exactly the pin of the live release (box_config_for_live).
-    let pins = box_config_pins(a.log);
-    if pins.is_empty() {
+    // It is bound (below, before anything else is read with it) to exactly the live release's
+    // signed box_config_sha256 or, for an earlier release without it, its pin (box_config_for_live).
+    let pins: Vec<(String, String)> = match file_pins {
+        Some(fp) => fp.pins.clone(),
+        None => box_config_pins(a.log)
+            .iter()
+            .map(|(p, h)| (p.to_string(), h.to_string()))
+            .collect(),
+    };
+    // a box release that signs box_config_sha256 names its config's sha256 in the signed log,
+    // so the pin table is only for earlier releases without it; `box_config_for_live` requires exactly the
+    // live release's binding (or pin), fail closed.
+    let bc_sha256 = hex::encode(Sha256::digest(&bc_raw));
+    // the release log is read and the box config bound to the live release BEFORE the
+    // config steers anything else (which accounts, buckets or roles are read): an unsigned
+    // config never chooses what the watcher reads.
+    // Release log: W-REL.
+    let trust_root = a
+        .log
+        .trust_root()
+        .ok_or_else(|| format!("no {} release log is built into this caphub", a.log.name()))?;
+    let mirror = match &a.mirror {
+        Some(m) => m.clone(),
+        None => {
+            let dir = a
+                .cache_dir
+                .clone()
+                .or_else(|| publog::default_cache_dir(a.log))
+                .ok_or("no cache directory: give --cache-dir or --mirror")?;
+            let url = a
+                .log
+                .bucket_url()
+                .ok_or("this release log has no public bucket")?;
+            publog::sync(url, &dir, Duration::from_secs(a.timeout_secs))
+                .map_err(|e| format!("release log: {e}"))?;
+            dir
+        }
+    };
+    let (rep, stored) = match read_log(&mirror, trust_root)? {
+        Ok(read) => read,
+        Err(code) => return Ok(code),
+    };
+    let integrations = integration_status(&rep, &stored, trust_root)?;
+    drop(stored);
+    let (want, dev13) = box_config_for_live(&rep, &pins)?;
+    if bc_sha256 != want {
         return Err(format!(
-            "no box-config pin for the {} log: refusing to judge with an unpinned box-config",
-            a.log.name()
+            "box-config sha256 {bc_sha256} is not the live release's {want}: refusing to judge with it"
         ));
     }
-    let bc_sha256 = hex::encode(Sha256::digest(&bc_raw));
-    if !pins.iter().any(|(_, p)| *p == bc_sha256) {
-        return Err(format!(
-            "box-config sha256 {bc_sha256} is not any activated release's: refusing to judge with it"
-        ));
+    // the attestation root comes ONLY from this (now release-bound) box config;
+    // a non-AWS root is refused unless the log's trust root is the dev-only root. A release-named
+    // config that fails the shared box-config rule or our own Amazon Root CA 1-4 pin is signed and
+    // live, so it is an ALARM (W-REL-8), not only a refusal; the root is then judged by the root rule
+    // alone so the rest of the run still happens.
+    let tr = pb_formats::common::Hash32(trust_root.to_string());
+    let (att_root, cfg_alarm) = judge_box_config(&tr, &bc_raw, &bc_sha256, dev13)?;
+    let att_banner = att_root.banner();
+    if let Some(b) = &att_banner {
+        eprintln!("{b}");
     }
     if wc.v != 1 {
         return Err(format!("watch-config: unknown version {}", wc.v));
@@ -915,7 +1162,7 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
         }
     }
     let bc_log = box_config_str(&bc, &["log"])?;
-    if wc.log != a.log.name() || bc_log != a.log.name() {
+    if wc.log != a.log.name() || bc_log != a.log.box_config_name() {
         return Err(format!(
             "--log {} but watch-config is for {} and box-config for {}",
             a.log.name(),
@@ -947,37 +1194,8 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
     let mut alarms: Vec<Alarm> = Vec::new();
     let mut ran: Vec<&str> = Vec::new();
 
-    // Release log: W-REL.
-    let trust_root = a
-        .log
-        .trust_root()
-        .ok_or_else(|| format!("no {} release log is built into this caphub", a.log.name()))?;
-    let mirror = match &a.mirror {
-        Some(m) => m.clone(),
-        None => {
-            let dir = a
-                .cache_dir
-                .clone()
-                .or_else(|| publog::default_cache_dir(a.log))
-                .ok_or("no cache directory: give --cache-dir or --mirror")?;
-            let url = a
-                .log
-                .bucket_url()
-                .ok_or("this release log has no public bucket")?;
-            publog::sync(url, &dir, Duration::from_secs(a.timeout_secs))
-                .map_err(|e| format!("release log: {e}"))?;
-            dir
-        }
-    };
-    let rep = caphub_verify::cli::load_log(&mirror, trust_root)
-        .map_err(|_| "the release log does not verify (see above)".to_string())?;
-    let want = box_config_for_live(&rep, pins)?;
-    if bc_sha256 != want {
-        return Err(format!(
-            "box-config sha256 {bc_sha256} is not the live release's {want}: refusing to judge with it"
-        ));
-    }
     alarms.extend(caphub_watch::rel_checks::from_report(&rep));
+    alarms.extend(cfg_alarm);
     ran.push("W-REL");
 
     // Historic trail days around each activation (sealing keys), read once the
@@ -1020,6 +1238,9 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
     // checked by digest signature only (never fed into the freshness or coverage clocks), plus
     // the window. Then W-AWS-15 on the window's records.
     let mut not_run: Vec<String> = Vec::new();
+    // A box-config pin file is a named gap, never a silent pass.
+    not_run.extend(banners.iter().cloned());
+    not_run.extend(att_banner.iter().cloned());
     let mut sealing: BTreeMap<String, String> = BTreeMap::new();
     let mut uncovered = false;
     if resolve_sealing {
@@ -1103,6 +1324,7 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
         wc.ledger_began_ms,
         &wc.sealing_key_pins,
         &wc.record_signers,
+        &att_root,
     );
     // A KMS failure never hides what was already found (its own alarms included): they are
     // printed, a HALT still exits 1; otherwise the run could not complete (exit 2).
@@ -1142,6 +1364,10 @@ fn once(a: &OnceArgs) -> Result<u8, String> {
         "{}",
         serde_json::json!({"summary": {
             "log": a.log.name(),
+            "box_config_pin": file_pins.map(|fp| fp.line.as_str()),
+            "dev_config": banners,
+            "attestation_root": {"kind": crate::watch_kms::attestation_root_kind(&att_root), "sha256": att_root.sha256.0},
+            "integrations": integrations,
             "alarms": alarms.len(),
             "approved": approvals.approved,
             "approval_refused": approvals.refused,
@@ -1169,6 +1395,13 @@ fn kms_ran(status: &[String]) -> Vec<&'static str> {
     }
     let mut v = vec!["W-KMS-1..6"];
     v.extend(crate::watch_kms::LEDGER_LEG_LED_CHECKS);
+    // only when the public-store inclusion check ran (else its NOT CHECKED line).
+    if status
+        .iter()
+        .any(|s| s.starts_with("W-LED-12 inclusion: ") && s.contains("proven against"))
+    {
+        v.push("W-LED-12 (inclusion vs signed epoch roots)");
+    }
     v
 }
 
@@ -1299,6 +1532,70 @@ fn apply_approvals(
 /// a box version while their id's action is ALARM).
 pub(crate) fn is_halt(a: &Alarm) -> bool {
     a.id.action() == Action::Halt || a.halt.is_some()
+}
+
+/// `YYYY-MM-DD hh:mm UTC` of Unix ms.
+fn utc_minute(ms: i64) -> String {
+    let (y, m, d) = ymd(ms);
+    let min = ms.rem_euclid(86_400_000) / 60_000;
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", min / 60, min % 60)
+}
+
+/// The summary's lines on integrations: each one in force, then each published one not activated yet.
+fn integration_status(
+    rep: &pb_releaselog::LogReport,
+    stored: &[pb_releaselog::StoredEntry],
+    trust_root: &str,
+) -> Result<Vec<String>, String> {
+    use caphub_verify::cli::exchange_name;
+    let hosts = |i: &pb_formats::integration::Integration| {
+        let names: Vec<&str> = i.hosts.iter().map(|h| h.api.as_str()).collect();
+        names.join(", ")
+    };
+    let mut out: Vec<String> = rep
+        .integrations
+        .iter()
+        .flat_map(|(exchange, all)| all.iter().map(move |i| (exchange, i)))
+        .map(|(exchange, i)| {
+            cap_field(&format!(
+                "{}: entry {} in force since {} (activated at seq {}{}), hosts {}",
+                exchange_name(*exchange),
+                i.integration_seq,
+                utc_minute(i.stored_at),
+                i.seq,
+                if i.fast_lane { ", fast lane" } else { "" },
+                hosts(&i.integration)
+            ))
+        })
+        .collect();
+    let root = pb_formats::common::Hash32(trust_root.trim().to_ascii_lowercase());
+    let waiting = caphub_watch::rel_checks::waiting_integrations(stored, &root)
+        .map_err(|e| format!("release log: {e}"))?;
+    for w in waiting {
+        out.push(cap_field(&format!(
+            "{}: entry {} published {}, NOT ACTIVATED, without the fast lane not before {}, staging {}, hosts {}",
+            exchange_name(w.integration.exchange),
+            w.seq,
+            utc_minute(w.visible_at),
+            utc_minute(w.visible_at.saturating_add(pb_releaselog::FOURTEEN_DAYS_MS)),
+            if w.staging_passed { "passed" } else { "not passed" },
+            hosts(&w.integration)
+        )));
+    }
+    Ok(out)
+}
+
+/// A release-log report and the stored entries it was made from.
+type ReadLog = (pb_releaselog::LogReport, Vec<pb_releaselog::StoredEntry>);
+
+/// The verified release log, or the exit code to end with: a log that goes on but not for this build has
+/// its own (nothing after that entry is known, so nothing can be judged).
+fn read_log(mirror: &std::path::Path, trust_root: &str) -> Result<Result<ReadLog, u8>, String> {
+    match caphub_verify::cli::load_log_entries(mirror, trust_root) {
+        Ok(read) => Ok(Ok(read)),
+        Err(c) if c == ExitCode::from(EXIT_READER_TOO_OLD) => Ok(Err(EXIT_READER_TOO_OLD)),
+        Err(_) => Err("the release log does not verify (see above)".to_string()),
+    }
 }
 
 /// The exit code: any HALT alarm 1 (it wins over everything), else a failed or unverified KMS
@@ -1666,6 +1963,247 @@ mod approval_tests {
             }],
         ] {
             assert!(check_approvals(&bad).is_err(), "{bad:?}");
+        }
+    }
+}
+
+// The CLI tests' signed release-log fixture (throwaway ML-DSA keys, a throwaway log root), for the
+// W-REL-8 chain below. Test builds only: nothing of it reaches the shipped binary.
+#[cfg(test)]
+#[path = "../tests/common/devroot.rs"]
+mod devroot_fixture;
+
+/// W-REL-8, the full chain: a SIGNED, activated box release naming its config in a log under
+/// a throwaway (prod-like, non-dev-only) trust root names a box config whose aws.roots_pem adds "the
+/// gate's CA" (the throwaway vectors/devroot root) to Amazon Root CA 1-4. The release tool refuses
+/// such a config at draft time, so the fixture writes the release body directly.
+#[cfg(test)]
+mod rel8_tests {
+    use super::devroot_fixture::{amazon_roots_pem, aws_box_config, mirror_cfg, PCR};
+    use super::{box_config_for_live, judge_box_config};
+    use caphub_watch::alarm::AlarmId;
+    use pb_formats::common::Hash32;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "caphub-rel8-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn gate_ca() -> String {
+        std::fs::read_to_string(format!(
+            "{}/../caphub-verify/tests/vectors/devroot/root.pem",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    /// `aws_box_config(root)` with aws.roots_pem replaced by `roots`.
+    fn with_roots(root: &str, roots: String) -> Vec<u8> {
+        let mut v: serde_json::Value = serde_json::from_slice(&aws_box_config(root)).unwrap();
+        v["aws"]["roots_pem"] = roots.into();
+        serde_json::to_vec(&v).unwrap()
+    }
+
+    /// Signed log -> load_log under its trust root -> box_config_for_live -> judge_box_config.
+    fn chain(
+        name: &str,
+        cfg: impl FnOnce(&str) -> Vec<u8>,
+    ) -> (Hash32, Option<caphub_watch::alarm::Alarm>) {
+        let d = tmp(name);
+        let (root, bc) = mirror_cfg(&d.join("log"), &hex::encode(PCR), true, None, None, cfg);
+        let rep =
+            caphub_verify::cli::load_log(&d.join("log"), &root).expect("the signed log verifies");
+        let none: &[(&str, &str)] = &[];
+        let (sha, dev13) = box_config_for_live(&rep, none).unwrap();
+        assert!(dev13, "the release names its config");
+        assert_eq!(sha, Hash32::of(&bc).0, "the live release's signed config");
+        let (att, alarm) = judge_box_config(&Hash32(root.clone()), &bc, &sha, dev13).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        (att.sha256, alarm)
+    }
+
+    #[test]
+    fn formats_71_194_gate_ca_in_a_live_signed_config_raises_w_rel_8() {
+        let (att, alarm) = chain("gate", |r| {
+            with_roots(r, format!("{}{}", amazon_roots_pem(), gate_ca()))
+        });
+        let alarm = alarm.expect("W-REL-8");
+        assert_eq!(alarm.id, AlarmId::Rel8);
+        assert_eq!(alarm.id.code(), "W-REL-8");
+        assert!(
+            alarm.detail.contains("box config refused"),
+            "{}",
+            alarm.detail
+        );
+        // The run goes on, judged by the root rule alone: the attestation root is still AWS's.
+        assert_eq!(att.0, caphub_verify::attestation::AWS_NITRO_ROOT_G1_SHA256);
+        // The gate's CA alone, instead of the Amazon roots: the same.
+        let (_, alarm) = chain("gate-only", |r| with_roots(r, gate_ca()));
+        assert_eq!(alarm.map(|a| a.id), Some(AlarmId::Rel8));
+    }
+
+    #[test]
+    fn formats_71_194_exactly_amazon_root_ca_1_4_raises_nothing() {
+        let (att, alarm) = chain("amazon", aws_box_config);
+        assert!(alarm.is_none(), "{alarm:?}");
+        assert_eq!(att.0, caphub_verify::attestation::AWS_NITRO_ROOT_G1_SHA256);
+    }
+
+    #[test]
+    fn formats_71_194_gate_ca_is_fine_under_the_devonly_root() {
+        // Keyed on the trust root. A signed fixture log cannot have the dev-only root (it is entry 1's
+        // hash), so this case calls the seam directly with the dev-only root.
+        // Test data only (no library constant holds the dev-only root).
+        let devonly =
+            Hash32("37e1b1189c3215b0998eb602cee768b504b2ab6572a97c748b556d7b4f77a3b4".into());
+        assert!(
+            !pb_releaselog::is_dev_log(&devonly),
+            "this build has no dev-only log"
+        );
+        let bc = with_roots(&devonly.0, format!("{}{}", amazon_roots_pem(), gate_ca()));
+        // PERMANENT NEGATIVE: this build gives the dev-only log's root nothing.
+        let r = judge_box_config(&devonly, &bc, &Hash32::of(&bc).0, true);
+        assert!(r.is_err() || r.as_ref().unwrap().1.is_some(), "{r:?}");
+        // And an earlier release's config (pin table) never raises W-REL-8; a non-AWS attestation root off
+        // dev-only is refused outright either way.
+        let pre = serde_json::to_vec(&serde_json::json!({"ledger": {}})).unwrap();
+        let tr = Hash32::of(b"prod-like");
+        assert!(judge_box_config(&tr, &pre, "x", false).unwrap().1.is_none());
+        let mut v: serde_json::Value = serde_json::from_slice(&aws_box_config(&tr.0)).unwrap();
+        v["attestation"]["root_pem"] = gate_ca().into();
+        let bad = serde_json::to_vec(&v).unwrap();
+        assert!(judge_box_config(&tr, &bad, "x", true).is_err());
+        assert!(judge_box_config(&tr, &bad, "x", false).is_err());
+    }
+}
+
+#[cfg(test)]
+mod too_old_tests {
+    use super::devroot_fixture::{mirror, mirror_later_format, PCR};
+    use super::{read_log, EXIT_READER_TOO_OLD};
+
+    #[test]
+    fn a_log_with_a_genuine_entry_this_watcher_cannot_read_ends_with_its_own_exit_code() {
+        let d = std::env::temp_dir().join(format!("caphub-too-old-{}", std::process::id()));
+        let later = mirror_later_format(&d.join("later"), &["engineer-1", "engineer-2"]);
+        assert_eq!(
+            read_log(&d.join("later"), &later).map(|r| r.err()),
+            Ok(Some(EXIT_READER_TOO_OLD))
+        );
+        // Too few signatures: the log is read, and the entry is W-REL-9, not a junk object.
+        let one = mirror_later_format(&d.join("one"), &["engineer-1"]);
+        let (rep, _) = read_log(&d.join("one"), &one).unwrap().unwrap();
+        let ids: Vec<String> = caphub_watch::rel_checks::from_report(&rep)
+            .iter()
+            .map(|a| format!("{:?}", a.id))
+            .collect();
+        assert!(ids.contains(&"Rel9".to_string()), "{ids:?}");
+        // A readable log, and one that does not verify at all.
+        let ok = mirror(&d.join("ok"), &hex::encode(PCR));
+        assert!(read_log(&d.join("ok"), &ok).unwrap().is_ok());
+        assert!(read_log(&d.join("ok"), &"ab".repeat(32)).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::devroot_fixture::{integration, signed_log, DAY, T0};
+    use super::{integration_status, read_log};
+    use pb_formats::common::{Exchange, Hash32};
+    use pb_formats::releaselog::EntryBody;
+
+    const ENG: [&str; 2] = ["engineer-1", "engineer-2"];
+    const MGR: [&str; 2] = ["manager-1", "manager-2"];
+
+    type Body = (EntryBody, Vec<&'static str>, i64);
+
+    fn status(name: &str, bodies: Vec<Body>) -> Vec<String> {
+        let d = std::env::temp_dir().join(format!("caphub-integ-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let root = signed_log(&d, bodies);
+        let (rep, stored) = read_log(&d, &root).unwrap().unwrap();
+        let lines = integration_status(&rep, &stored, &root).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+        lines
+    }
+
+    fn published(exchange: Exchange, host: &str, at: i64) -> Body {
+        let body = EntryBody::Integration {
+            integration: integration(exchange, &[host]),
+        };
+        (body, ENG.to_vec(), at)
+    }
+
+    fn passed(release_seq: u64, at: i64) -> Body {
+        let body = EntryBody::StagingPassed {
+            release_seq,
+            report_sha256: Hash32::of(b"report"),
+        };
+        (body, vec!["staging-runner"], at)
+    }
+
+    fn activated(integration_seq: u64, at: i64) -> Body {
+        let body = EntryBody::IntegrationActivation {
+            integration_seq,
+            fast_lane: false,
+            reason: None,
+        };
+        (body, MGR.to_vec(), at)
+    }
+
+    #[test]
+    fn a_published_integration_is_named_until_it_is_activated() {
+        assert!(status("none", vec![]).is_empty());
+        let mut log = vec![published(Exchange::Bybit, "api.bybit.example", T0)];
+        let waits = |staging: &str| {
+            format!("bybit: entry 2 published 2026-11-30 00:53 UTC, NOT ACTIVATED, without the fast lane not before 2026-12-14 00:53 UTC, staging {staging}, hosts api.bybit.example")
+        };
+        assert_eq!(status("published", log.clone()), [waits("not passed")]);
+        log.push(passed(2, T0 + DAY));
+        assert_eq!(status("staged", log.clone()), [waits("passed")]);
+        // An activation readers refuse changes nothing.
+        let mut early = log.clone();
+        early.push(activated(2, T0 + 2 * DAY));
+        assert_eq!(status("early", early), [waits("passed")]);
+        log.push(activated(2, T0 + 15 * DAY));
+        let in_force = "bybit: entry 2 in force since 2026-12-15 00:53 UTC (activated at seq 4), hosts api.bybit.example";
+        assert_eq!(status("activated", log.clone()), [in_force]);
+        // A new one next to it. Its stored time is before that of an earlier key, so it counts from there.
+        log.push(published(Exchange::Bybit, "api2.bybit.example", T0));
+        assert_eq!(
+            status("next", log),
+            [
+                in_force,
+                "bybit: entry 5 published 2026-12-15 00:53 UTC, NOT ACTIVATED, without the fast lane not before 2026-12-29 00:53 UTC, staging not passed, hosts api2.bybit.example"
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod devonly_flag_tests {
+    use super::{devonly_only, is_devonly_root, publog};
+    use clap::ValueEnum;
+
+    /// The dev-only flags exist, but every log this build knows refuses them, including any log
+    /// added later.
+    #[test]
+    fn every_known_log_refuses_the_dev_only_flags() {
+        for log in publog::Log::value_variants() {
+            assert!(!is_devonly_root(*log), "{log:?}");
+            for flag in ["--aws-endpoint", "--box-config-pin-file"] {
+                let e = devonly_only(*log, flag).unwrap_err();
+                assert!(e.contains(flag), "{log:?} {flag}: {e}");
+            }
         }
     }
 }
