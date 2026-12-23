@@ -6,4 +6,5 @@
 
 pub mod aws_json;
 pub mod client;
+mod http_agent;
 pub mod rules;

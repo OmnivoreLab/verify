@@ -194,7 +194,7 @@ fn cert_check_uses_the_attestation_archive_and_alarms_without_it() {
     assert_eq!(code, 1, "{out}\n{err}");
     assert!(err.contains("ALARM"), "{err}");
     // With fc4e8835's archived attestation as well: its period is closed and CA time alone
-    // legitimises nothing there (FORMATS §71.95), so still an ALARM until a verified SCT or the
+    // legitimises nothing there, so still an ALARM until a verified SCT or the
     // reviewed historic-certs list says otherwise.
     std::fs::copy(
         vectors.join("archive/fc4e8835.archived.json"),

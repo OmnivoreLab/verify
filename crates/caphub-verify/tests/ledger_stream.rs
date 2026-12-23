@@ -1,5 +1,5 @@
-//! Downloaded-stream verification (FORMATS §49.1–49.3, §49.8) over streams built with the ledger
-//! primitives, for both formula profiles (pb-ledger's current Legacy and §49's V49).
+//! Downloaded-stream verification over streams built with the ledger
+//! primitives, for both formula profiles (pb-ledger's current Legacy and V49).
 
 use base64::Engine;
 use caphub_verify::ledger::boxevent::{box_event_id, format_time_ms};
@@ -63,7 +63,7 @@ fn tagkey_event(p: &Profile, stream: &str) -> Value {
 /// A box record's time (ms; not a whole second, so occurred_at carries a fraction).
 const AT: i64 = 1_796_600_000_120;
 
-/// The box.record event pb-ledger writes for `record` in `stream` (FORMATS §49.5 b, c;
+/// The box.record event pb-ledger writes for `record` in `stream` (b, c;
 /// pb-ledger service/boxingest.go): payload exactly {record, record_hash}, occurred_at = record.at,
 /// event_id = the keyed box event id. `record_hash` is computed here with sha2 directly, not with
 /// the verifier's helper.
@@ -174,7 +174,7 @@ fn spec_formats_49_tampered_event_or_chain_is_refused() {
     t["records"][1]["event_jcs_b64u"] =
         json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tampered));
     assert_eq!(verify(&p, &t), Err(StreamError::Leaf(2)));
-    // Served bytes differ from the exact JCS (§49 P1).
+    // Served bytes differ from the exact JCS.
     let mut b = pg.clone();
     b["records"][1]["event"]["payload"]["n"] = json!(3);
     assert_eq!(verify(&p, &b), Err(StreamError::EventBytes(2)));
@@ -622,7 +622,7 @@ fn spec_formats_49_1_event_bytes_required_under_49_optional_for_legacy() {
     let mut null = honest(&v49).1;
     null["records"][0]["event_jcs_b64u"] = Value::Null;
     assert_eq!(verify(&v49, &null), Err(StreamError::EventBytesMissing(1)));
-    // pb-ledger's pre-§49 server may omit it (migration profile only).
+    // pb-ledger's older server may omit it (migration profile only).
     let lp = Profile::Legacy {
         leaf_domain: b"pb-ledger-leaf".to_vec(),
     };
@@ -1150,7 +1150,7 @@ fn spec_formats_49_5_box_record_appears_once_per_stream() {
     );
 }
 
-/// FORMATS §71.138 / §71.139 (contracts-v0.54, next EIF): `verify stream` reads a KeyCheck whose
+/// (contracts-v0.54, next EIF): `verify stream` reads a KeyCheck whose
 /// exchange refused the source IP, and a KeyCheckFailing of each class; a class outside the
 /// shared rule (`pb_formats::record::key_check_class_ok`) is refused.
 #[test]

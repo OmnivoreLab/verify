@@ -39,6 +39,8 @@ jobs:
       # Same line as ci/rust-tools/Dockerfile (local image for scripts/cargo.sh clippy / fmt).
       - run: rustup component add --toolchain 1.94.1 clippy rustfmt
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # the shipped (release-feature) binary carries no stand-in material.
+      - run: cargo build --release --locked -p caphub && scripts/check-release-binary.sh target/release/caphub
       - run: cargo fmt --all -- --check
   deny:
     runs-on: ubuntu-24.04

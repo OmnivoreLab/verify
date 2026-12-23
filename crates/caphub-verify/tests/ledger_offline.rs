@@ -1,4 +1,4 @@
-//! The downloaded-stream directory (`caphub verify stream --dir`, FORMATS §49): overlapping pages,
+//! The downloaded-stream directory (`caphub verify stream --dir`): overlapping pages,
 //! another stream's pages, regular files only, size caps and epoch file names.
 
 use std::path::{Path, PathBuf};

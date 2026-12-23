@@ -1,4 +1,4 @@
-//! Where the release log lives (FORMATS §24.5–24.6).
+//! Where the release log lives.
 //!
 //! [`ObjectStore`] is the port: list one key's versions and fetch the oldest with its checksum (as
 //! a `StoredEntry`, exactly what pb-releaselog reads), and PUT only if the key is new
@@ -34,10 +34,10 @@ pub trait ObjectStore {
     /// One key as S3's version listing reports it, with the oldest version's bytes fetched in
     /// checksum mode. A key with no versions has `versions == 0`.
     fn entry(&self, key: &str) -> Result<StoredEntry, StoreError>;
-    /// PUT `bytes` at `key` with `If-None-Match: *` and `x-amz-checksum-sha256` (§24.5–24.6). A key
-    /// holding only delete markers is free (§35.1).
+    /// PUT `bytes` at `key` with `If-None-Match: *` and `x-amz-checksum-sha256`. A key
+    /// holding only delete markers is free.
     fn put_if_absent(&self, key: &str, bytes: &[u8]) -> Result<Put, StoreError>;
-    /// FORMATS §71.95: create-only upload of `attestations/<pcr0>.json`. Only an s3:// store does
+    /// create-only upload of `attestations/<pcr0>.json`. Only an s3:// store does
     /// this; a mirror directory is written by the caller.
     fn put_archive_if_absent(&self, key: &str, _bytes: &[u8]) -> Result<ArchivePut, StoreError> {
         Err(StoreError::Refused(format!(

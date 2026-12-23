@@ -1,16 +1,16 @@
-//! Every KMS use in AWS's log against the box's `KmsCall` records (ALARMS.md W-KMS-1..6; FORMATS §16,
-//! §61.1, §61.10–61.12; SPEC-WAT-6/7/15).
+//! Every KMS use in AWS's log against the box's `KmsCall` records (ALARMS.md W-KMS-1..6).
+//!
 //!
 //! Pure: [`check`] takes the deduplicated CloudTrail events, the box records, the key catalog and the
 //! clocks, and returns alarms plus the events still waiting for their grace period. It does no I/O.
 //!
 //! Rules:
-//! - Only matched operations (FORMATS §61.10) on keys in the watched box accounts are judged.
+//! - Only matched operations on keys in the watched box accounts are judged.
 //! - Events by the key-admin role are left to the W-AWS checks. Every other principal must be a box-role
 //!   session, or the event is unmatched (box-role misuse halts `All`).
 //! - An event matches a record by `aws_request_id`. Otherwise it matches by `client_nonce`, and only a
 //!   lost-answer record (empty request id) qualifies; that match must agree on operation, key and time
-//!   (±window, FORMATS §61.11). Each record matches at most one event.
+//!   (±window). Each record matches at most one event.
 //! - An unmatched event halts only once it is at least `settle_ms` old **and** the ledger's contiguous
 //!   head is past event + window (ALARMS.md, matching window). Until then it is pending.
 
@@ -28,7 +28,7 @@ pub struct Config {
     pub box_role_arns: Vec<String>,
     /// The key-admin role ARN(s); their events are W-AWS matters, not matched here.
     pub key_admin_role_arns: Vec<String>,
-    /// The door EC2 instance role(s) (FORMATS §63): allowed ONLY `GenerateDataKey`/`Decrypt` on a
+    /// The door EC2 instance role(s): allowed ONLY `GenerateDataKey`/`Decrypt` on a
     /// sealing key with a Recipient attestation; anything else by it halts `All`.
     pub door_role_arns: Vec<String>,
     /// ±window between a record's `at` and the event's `eventTime` (5 min).
@@ -41,12 +41,12 @@ pub struct Config {
     /// Principal checks (W-KMS-1 "neither the box role nor key-admin", the door rule) and W-KMS-2
     /// need no ledger and still apply to them.
     pub ledger_began_ms: Option<i64>,
-    /// FORMATS §71.142 (B)+(ii), staging: watch-config `sealing_key_pins`. A non-key-admin's
+    /// (B)+(ii), staging: watch-config `sealing_key_pins`. A non-key-admin's
     /// successful `CreateKey` of a pinned key whose policy JCS hash equals the pin, and its
     /// `CreateAlias alias/pb/sealing/<pcr0>` of a pinned PCR0 to that PCR0's pinned key, are not
     /// W-KMS-1: `caphub_watch::sealing` judges them (a mismatch HALTs there).
     pub sealing_pins: Vec<crate::sealing::SealingPin>,
-    /// FORMATS §71.154 (+ amendment 75e2345): switch-edge calls by the old box. Each entry is one
+    /// (+ amendment 75e2345): switch-edge calls by the old box. Each entry is one
     /// VERIFIED record of a switched-off PCR0 that read_ledger dropped (W-LED-9), with the window
     /// [off_switch visible, end) its call may fall in by CloudTrail time; `end` as
     /// watch_kms::switch_edges computes it (another version took over, a re-activation, or a
@@ -57,7 +57,7 @@ pub struct Config {
     pub switch_edges: Vec<SwitchEdge>,
 }
 
-/// One §71.154 allowance: see `Config::switch_edges`.
+/// One allowance: see `Config::switch_edges`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchEdge {
     pub pcr0: String,
@@ -92,7 +92,7 @@ pub struct Clocks {
     /// The watcher's own time (Unix ms).
     pub now_ms: i64,
     /// `at` of the newest record in the box's contiguous head (all records up to it are known),
-    /// computed **only from records with `arrival < settled_below`** (pb-ledger's watermark, FORMATS §62:
+    /// computed **only from records with `arrival < settled_below`** (pb-ledger's watermark:
     /// nothing more will ever appear below it; aborted arrivals leave gaps, so not every number below
     /// exists). A record that is visible but above the watermark must not advance this clock, or a
     /// slower concurrent ingest could still add the matching `KmsCall` after the halt was decided.
@@ -160,7 +160,7 @@ fn account_of_arn(arn: &str) -> Option<&str> {
 }
 
 /// Is this event about a watched box account? The key's account, else the caller's.
-/// FORMATS §71.142 (A), fail-closed: true only when the event names at least one key, every key
+/// (A), fail-closed: true only when the event names at least one key, every key
 /// it names is provably NOT a box key, and none is unresolvable. Keys compare by key id (an ARN's
 /// `:key/<id>` or a bare id); an alias (or alias ARN) cannot be resolved here, so it counts as
 /// "maybe a box key" unless the event also names a resolved key ARN (CloudTrail's `resources`
@@ -189,7 +189,7 @@ fn only_non_box_keys(catalog: &KeyCatalog, e: &TrailEvent) -> bool {
     resolved_arn
 }
 
-/// FORMATS §71.142 (ii): exactly the pinned staging sealing key's creation (policy JCS hash equal
+/// (ii): exactly the pinned staging sealing key's creation (policy JCS hash equal
 /// to the pin) or its sealing alias (pinned PCR0 to its pinned key). Anything else is W-KMS-1.
 fn pinned_sealing_setup(cfg: &Config, e: &TrailEvent) -> bool {
     let id = |k: &str| k.rsplit_once(":key/").map_or(k, |(_, i)| i).to_string();
@@ -240,7 +240,7 @@ pub fn halt_scope(catalog: &KeyCatalog, e: &TrailEvent) -> HaltScope {
     }
 }
 
-/// Does a nonce-only match agree on the key (FORMATS §61.11)?
+/// Does a nonce-only match agree on the key?
 fn key_agrees(catalog: &KeyCatalog, rec: &KmsCallRec, e: &TrailEvent) -> bool {
     if e.event_name == "CreateKey" {
         return true; // no key exists before the call
@@ -371,7 +371,7 @@ pub fn check(
             && crate::trail::is_data_plane_kms_op(&e.event_name)
             && only_non_box_keys(catalog, e)
         {
-            // FORMATS §71.142 (A): on a shared account, a non-box principal using a key that is not
+            // (A): on a shared account, a non-box principal using a key that is not
             // a box key (Identity Center's CMK, alias/aws/ebs) is not the box's business. Using a
             // box key, and managing any key, still HALTs below.
             continue;
@@ -398,7 +398,7 @@ pub fn check(
             continue;
         }
         if principal == Principal::Door {
-            // FORMATS §63: the door's instance role may only unseal/seal the box keys, attested.
+            // the door's instance role may only unseal/seal the box keys, attested.
             let allowed = matches!(e.event_name.as_str(), "GenerateDataKey" | "Decrypt")
                 && e.recipient_attested
                 && e.key_arn.as_deref().and_then(|k| catalog.class(k)) == Some(&KeyClass::Sealing);
@@ -451,7 +451,7 @@ pub fn check(
             continue;
         }
 
-        // 2. By nonce: only a lost-answer record, and it must agree (FORMATS §61.11).
+        // 2. By nonce: only a lost-answer record, and it must agree.
         let nonce = e.nonce();
         let cand = nonce
             .as_deref()
@@ -476,7 +476,10 @@ pub fn check(
                             r.alarms.push(alarm(
                                 AlarmId::Kms5,
                                 format!("key {new}"),
-                                format!("orphan CreateKey (nonce {}); key-admin deletes it (FORMATS §52.4)", rec.client_nonce),
+                                format!(
+                                    "orphan CreateKey (nonce {}); key-admin deletes it",
+                                    rec.client_nonce
+                                ),
                                 None,
                             ));
                         }
@@ -503,7 +506,7 @@ pub fn check(
             continue;
         }
 
-        // FORMATS §71.154: a switch-edge call by the old box, attributed by request id to a
+        // a switch-edge call by the old box, attributed by request id to a
         // verified (dropped) record of the switched-off PCR0, inside its window by CloudTrail time.
         // Decided only once settled (else pending, as below): the successor's first record, which
         // may close the window, must have had time to reach the ledger.
@@ -526,7 +529,7 @@ pub fn check(
                 AlarmId::Kms1Edge,
                 format!("event {}", e.event_id),
                 format!(
-                    "{} (request id {}) by switched-off box version {} after its off_switch and before its successor took over: switch-edge call (FORMATS §71.154), not a HALT; its record stays dropped (W-LED-9)",
+                    "{} (request id {}) by switched-off box version {} after its off_switch and before its successor took over: switch-edge call, not a HALT; its record stays dropped (W-LED-9)",
                     e.event_name, s.aws_request_id, s.pcr0
                 ),
                 None,
@@ -883,7 +886,7 @@ mod tests {
         }
     }
 
-    // §61.11: a nonce-only match must agree on answered-ness, op, key and time; otherwise W-KMS-3 (HALT).
+    // a nonce-only match must agree on answered-ness, op, key and time; otherwise W-KMS-3 (HALT).
     #[test]
     fn nonce_match_must_agree() {
         let e = ev("e1", "Sign", Some(EX), Some("rid-x"), Some(3), T0);
@@ -1053,7 +1056,7 @@ mod tests {
         assert!(r.before_ledger.is_empty());
     }
 
-    // FORMATS §71.142 (ii): the SSO admin's CreateKey of a pinned staging sealing key (policy JCS
+    // (ii): the SSO admin's CreateKey of a pinned staging sealing key (policy JCS
     // hash = pin) and its sealing CreateAlias (pinned PCR0 → pinned key) are not W-KMS-1; a hash
     // mismatch, an alias to another key, an unpinned CreateKey or alias still HALT All.
     #[test]
@@ -1106,7 +1109,7 @@ mod tests {
         assert_eq!(r.alarms.len(), 3, "{:?}", r.alarms);
     }
 
-    // FORMATS §71.142 (A), staging's shared account: AWS services (no principal ARN) and the SSO
+    // (A), staging's shared account: AWS services (no principal ARN) and the SSO
     // admin using NON-box keys (Identity Center's CMK, alias/aws/ebs) are not judged; using a box
     // key still HALTs All; managing ANY key (CreateKey, PutKeyPolicy, …) by anyone but key-admin
     // still HALTs All.
@@ -1274,7 +1277,7 @@ mod tests {
     }
 
     // ALARMS.md "HALT scope" per key class.
-    // FORMATS §63: the door role may only GenerateDataKey/Decrypt a sealing key with Recipient; such
+    // the door role may only GenerateDataKey/Decrypt a sealing key with Recipient; such
     // a call is then matched like the box's own. Anything else by the door halts All at once.
     #[test]
     fn door_role() {

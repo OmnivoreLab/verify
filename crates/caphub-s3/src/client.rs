@@ -1,4 +1,4 @@
-//! A small S3 client for the release-log bucket (FORMATS §18.5, §24.5–24.6, §34–35):
+//! A small S3 client for the release-log bucket:
 //! ListObjectVersions, GetObject of one version with checksum mode on, and PutObject only-if-new
 //! with a SHA-256 checksum. SigV4 by aws-sigv4, HTTPS by ureq over the workspace's rustls +
 //! aws-lc-rs.
@@ -6,7 +6,7 @@
 //! - HTTPS only (plain HTTP only when the config says so, for the local stack); no redirects, no
 //!   proxy from the environment. Endpoint, region and bucket come from configuration only.
 //! - Every body is read through a cap. An object over 1 MiB is read up to the cap and is a no-op
-//!   for readers (§18.5), never a pause.
+//!   for readers, never a pause.
 //! - The listing is requested URL-encoded (`encoding-type=url`) and read as XML events: no DTD,
 //!   only the predefined entities and character references, keys never trimmed. A reply that is
 //!   not a well-formed `ListVersionsResult` for the requested prefix, a row without a version id,
@@ -111,7 +111,7 @@ pub struct S3Config {
     /// Per-request timeout.
     pub timeout: Duration,
     /// Total time one request (one listing page, one GET, one PUT) may take, retries included.
-    /// A listing has no overall cap: §45.4 readers page through every version of a key, and
+    /// A listing has no overall cap: readers page through every version of a key, and
     /// strictly advancing markers guarantee it ends.
     pub deadline: Duration,
     /// First retry delay; doubles per attempt.
@@ -565,15 +565,15 @@ impl S3Client {
             ))
             .root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs)))
             .build();
-        let agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .tls_config(tls)
             .http_status_as_error(false)
             .max_redirects(0)
             .proxy(None)
             .https_only(!cfg.allow_plain_http)
             .timeout_global(Some(cfg.timeout))
-            .build()
-            .new_agent();
+            .build();
+        let agent = crate::http_agent::new_agent(config);
         Ok(S3Client {
             cfg,
             base,
@@ -762,7 +762,7 @@ impl S3Client {
     ) -> Result<(Vec<IndexRow>, Vec<Option<u64>>), S3Error> {
         let (mut rows, mut sizes) = (Vec::new(), Vec::new());
         let mut markers: Option<(String, Option<String>)> = None;
-        // No page cap and no overall deadline (§45.4: every version, no pause); markers must
+        // No page cap and no overall deadline (every version, no pause); markers must
         // strictly advance, so this ends. Each page has its own deadline.
         loop {
             let until = Instant::now() + self.cfg.deadline;
@@ -821,7 +821,7 @@ impl S3Client {
     }
 
     /// One object version, with checksum mode on. The answer must be that exact version. An
-    /// object over 1 MiB comes back cut at READ_CAP bytes: readers take it as a no-op (§18.5).
+    /// object over 1 MiB comes back cut at READ_CAP bytes: readers take it as a no-op.
     pub fn get_version(&self, key: &str, version_id: &str) -> Result<Fetched, String> {
         let until = Instant::now() + self.cfg.deadline;
         let q = format!("?versionId={}", encode(version_id, false));
@@ -853,7 +853,7 @@ impl S3Client {
     fn entry_from(&self, key: &str, l: &KeyListing, size: Option<u64>) -> StoredEntry {
         let oldest = match l.versions.first() {
             None => Err("no version".to_string()),
-            // Listed as oversized: a no-op without downloading it (§18.5).
+            // Listed as oversized: a no-op without downloading it.
             Some(_) if size.is_some_and(|s| s > pb_releaselog::MAX_OBJECT_BYTES as u64) => {
                 Ok(Fetched {
                     bytes: vec![0; READ_CAP],
@@ -946,7 +946,7 @@ impl S3Client {
         }
     }
 
-    /// FORMATS §71.95: create-only PUT of an archived attestation (`attestations/<pcr0>.json` only,
+    /// create-only PUT of an archived attestation (`attestations/<pcr0>.json` only,
     /// never an entry key). On 412/409 the CURRENT version (what `caphub verify` reads) is compared:
     /// identical bytes are `AlreadySame`, anything else `Conflict`.
     pub fn put_attestation_if_absent(&self, key: &str, bytes: &[u8]) -> Result<Put, S3Error> {
@@ -1024,7 +1024,8 @@ impl S3Client {
     }
 
     /// One object's current version: its body (at most `cap` bytes, else an error) and its
-    /// response headers, lowercased (`x-amz-meta-*` included).
+    /// response headers, lowercased. Of `x-amz-meta-*`, only the CloudTrail digest signature
+    /// headers are kept (see `http_agent`).
     pub fn get_object(
         &self,
         key: &str,

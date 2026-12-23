@@ -401,7 +401,7 @@ fn junk_keys_extending_the_key_are_not_paged_through() {
 
 #[test]
 fn oversized_objects_are_a_no_op_not_a_pause() {
-    // §18.5: read up to the cap, never an error. Listed size known: no download at all.
+    // read up to the cap, never an error. Listed size known: no download at all.
     let big = vec![b'x'; 2 << 20];
     let (ep, log) = stub(vec![
         ok(listing(K, &[(K, "v1", false, 1)], false, None)),
@@ -581,7 +581,7 @@ fn put_reads_back_on_412() {
 
 #[test]
 fn uploads_carry_no_encryption_headers() {
-    // §69.1: entries/ objects are SSE-S3 only, so every reader can fetch them: no KMS, no SSE-C.
+    // entries/ objects are SSE-S3 only, so every reader can fetch them: no KMS, no SSE-C.
     let (ep, log) = stub(vec![(200, vec![], vec![])]);
     let mut c = S3Config::new(&ep, "eu-central-1", "bkt");
     c.addressing = Addressing::Path;
@@ -607,7 +607,7 @@ fn uploads_carry_no_encryption_headers() {
 
 #[test]
 fn a_get_with_a_checksum_but_no_type_is_a_no_op() {
-    // §69.4 on the live path: only x-amz-checksum-type FULL_OBJECT counts.
+    // on the live path: only x-amz-checksum-type FULL_OBJECT counts.
     let body = b"{}";
     let reply = (
         200,
@@ -686,4 +686,29 @@ fn get_object_returns_user_metadata_headers() {
         Some("SHA256withRSA"),
         "{h:?}"
     );
+}
+
+#[test]
+fn any_number_of_user_metadata_headers_is_read() {
+    let mut reply = object("v1", b"{}");
+    let many = vec![("x-amz-meta-a", String::new()); 1000];
+    // Before and after the headers the client needs.
+    reply.1.splice(0..0, many.clone());
+    reply.1.extend(many.clone());
+    let (ep, log) = stub(vec![reply]);
+    let f = client(&ep).get_version(K, "v1").unwrap();
+    assert_eq!(f.bytes, b"{}");
+    assert_eq!(f.checksum_sha256, Some(rules::s3_checksum_sha256(b"{}")));
+    assert_eq!(f.checksum_type.as_deref(), Some("FULL_OBJECT"));
+    assert_eq!(log.lock().unwrap().len(), 1, "no retries");
+    // The digest signature is still returned among them.
+    let mut headers = many;
+    headers.push(("x-amz-meta-signature", "ab01".into()));
+    let (ep, _) = stub(vec![(200, headers, b"body".to_vec())]);
+    let (_, h) = client(&ep).get_object("k.json.gz", 1 << 20).unwrap();
+    assert_eq!(
+        h.get("x-amz-meta-signature").map(String::as_str),
+        Some("ab01")
+    );
+    assert!(!h.contains_key("x-amz-meta-a"));
 }

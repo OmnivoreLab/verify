@@ -1,6 +1,6 @@
 # Signals pb-ledger when its PCR0 allow-list changed (root: only root may signal it).
 [Unit]
-Description=Tell pb-ledger to re-read its PCR0 allow-list (FORMATS 31)
+Description=Tell pb-ledger to re-read its PCR0 allow-list
 
 [Service]
 Type=oneshot

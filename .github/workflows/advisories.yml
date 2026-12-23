@@ -1,7 +1,7 @@
-# Advisory check, daily and on every push to master (FORMATS §76, §71.198; §77: a finding opens an
+# Advisory check, daily and on every push to master (a finding opens an
 # issue and blocks nothing). Not a required check, never runs on pull requests, no manual trigger.
 # GITHUB_TOKEN only, no secrets; actions pinned by commit; toolchain image pinned by digest.
-# The deny job stays green (§71.77, §71.202 "ci cannot be broken never"). Only a completed clean
+# The deny job stays green (CI must never be broken). Only a completed clean
 # scan (found=no) is silent; everything else opens (or comments on) one tracking issue:
 #   found=yes (a finding, or the tool could not install or run)  -> issue
 #   the deny job failed (e.g. checkout), so found is unset        -> issue
@@ -71,7 +71,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="cargo deny: found advisories, or could not run"
-          body=$(printf '`cargo deny --locked check advisories` found advisories, or could not run: %s\n\nFix by a version change or a crate replacement (FORMATS §71.198); never an ignore entry.\n\n```\n%s\n```\n' "$RUN_URL" "$REPORT")
+          body=$(printf '`cargo deny --locked check advisories` found advisories, or could not run: %s\n\nFix by a version change or a crate replacement; never an ignore entry.\n\n```\n%s\n```\n' "$RUN_URL" "$REPORT")
           n=$(gh issue list --state open --limit 100 --json number,title \
                 --jq "map(select(.title == \"$title\")) | .[0].number // empty")
           if [ -n "$n" ]; then

@@ -1,7 +1,7 @@
 //! Archived attestations (release-log bucket `attestations/<pcr0>.json`): a key of an earlier,
 //! now switched-off box version legitimises a certificate only through its re-verified archived
 //! attestation, and only if issued while that version was activated and on. Fixtures: real
-//! `ArchivedAttestation` files (FORMATS §71.95) of `dev`-log box versions 79b3bef4… (activation seq 15,
+//! `ArchivedAttestation` files of `dev`-log box versions 79b3bef4… (activation seq 15,
 //! TLS SPKI fcc23be2…) and fc4e8835… (activation seq 11, the 07:45 certificate's key 2a903775…),
 //! each wrapping a real AWS-signed document; and Cert Spotter's real answer for keys.capcore.dev.
 
@@ -63,9 +63,15 @@ fn log(pcr0s: &[&str], periods: &[(&str, i64, Option<i64>)]) -> LogReport {
         enrolled_servers: Default::default(),
         break_glass: vec![],
         break_glass_total: 0,
+        integrations: Default::default(),
         stray_keys: vec![],
         beyond_end: vec![],
         fresh: true,
+        releases: Default::default(),
+        dev_passed: vec![],
+        dev_runner_since: None,
+        last_off_all: None,
+        last_off_box_version: Default::default(),
         box_versions_off: Default::default(),
         box_version_periods: periods
             .iter()
@@ -187,7 +193,7 @@ fn archived_key_legitimises_only_certificates_issued_while_that_version_was_on()
     let j = judge_certs(&certs, &none, &l, &hosts, &[], &archived);
     assert_eq!(ours(&j), 1, "{j:?}");
     assert!(!key_0745_alarms(&j));
-    // FORMATS §71.95: the same period CLOSED (switched off later): the CA-written time
+    // the same period CLOSED (switched off later): the CA-written time
     // legitimises nothing without a verified SCT, so ALARM (the reviewed historic list is the
     // interim for such a certificate).
     let l = log(

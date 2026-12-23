@@ -1,4 +1,4 @@
-//! Live attestation fetch for `caphub verify box` and the watcher (SPEC "Watchers: Live box").
+//! Live attestation fetch for `caphub verify box` and the watcher.
 //!
 //! `GET https://<host>/.well-known/attestation?nonce=<b64u 32 bytes>` over TLS 1.3 with
 //! X25519MLKEM768 only (quantum-safe key exchange; anything else is refused). The server
@@ -20,7 +20,7 @@ use rustls::crypto::{aws_lc_rs, verify_tls13_signature, WebPkiSupportedAlgorithm
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 
-/// Largest response we read (FORMATS: responses are small; this bounds a hostile server).
+/// Largest response we read (responses are small; this bounds a hostile server).
 pub const MAX_RESPONSE_BYTES: usize = 1 << 20;
 
 #[derive(Debug, thiserror::Error)]
@@ -311,102 +311,6 @@ pub fn fetch_attestation(
     })
 }
 
-/// Accepts only a certificate whose SPKI hash is the attested one, and verifies the TLS 1.3
-/// handshake signature with its key: nothing is sent to any other server.
-#[derive(Debug)]
-struct Pinned {
-    spki: Hash32,
-    algs: WebPkiSupportedAlgorithms,
-}
-
-impl ServerCertVerifier for Pinned {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        match spki_sha256(end_entity) {
-            Some(h) if h == self.spki => Ok(ServerCertVerified::assertion()),
-            _ => Err(rustls::Error::General(
-                "the server's TLS key is not the attested key".into(),
-            )),
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("TLS 1.2 is not allowed".into()))
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.algs)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algs.supported_schemes()
-    }
-}
-
-fn pinned_config(spki: &Hash32) -> Result<rustls::ClientConfig, LiveError> {
-    let mut provider = aws_lc_rs::default_provider();
-    provider.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
-    let algs = provider.signature_verification_algorithms;
-    rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| LiveError::Tls(e.to_string()))
-        .map(|b| {
-            b.dangerous()
-                .with_custom_certificate_verifier(Arc::new(Pinned {
-                    spki: spki.clone(),
-                    algs,
-                }))
-                .with_no_client_auth()
-        })
-}
-
-/// POSTs `body` (JSON) to `path` on `host:port`, over a connection whose server key must be
-/// `pinned_spki` (the attested TLS key): the handshake fails before any byte of `body` is sent
-/// otherwise. Returns (status, body). The request bytes are wiped after sending.
-pub fn post_pinned(
-    host: &str,
-    port: u16,
-    connect_to: Option<&str>,
-    pinned_spki: &Hash32,
-    path: &str,
-    body: &[u8],
-    timeout: Duration,
-) -> Result<(u16, Vec<u8>), LiveError> {
-    let mut o = open(host, port, connect_to, pinned_config(pinned_spki)?, timeout)?;
-    // Defence in depth: the verifier already refused any other key.
-    if &o.spki != pinned_spki {
-        return Err(LiveError::Tls(
-            "the server's TLS key is not the attested key".into(),
-        ));
-    }
-    let mut req = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    )
-    .into_bytes();
-    req.extend_from_slice(body);
-    let r = exchange(&mut o, &req);
-    zeroize::Zeroize::zeroize(&mut req);
-    let (status, _, answer) = r?;
-    Ok((status, answer))
-}
-
 #[cfg(test)]
 mod tests {
     use super::parse_http;
@@ -426,6 +330,18 @@ mod tests {
         );
         assert!(parse_http(b"SSH-2.0 hello\r\n\r\n").is_err());
         assert!(parse_http(b"no header end").is_err());
+    }
+
+    /// The public log is read through this parser: the number of headers must not matter.
+    #[test]
+    fn http_any_number_of_headers() {
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n{}x-amz-checksum-sha256: abc=\r\n\r\n{{}}",
+            "x-amz-meta-a: b\r\n".repeat(1000)
+        );
+        let (s, h, b) = parse_http(raw.as_bytes()).unwrap();
+        assert_eq!((s, b.as_slice()), (200, &b"{}"[..]));
+        assert!(h.contains(&("x-amz-checksum-sha256".into(), "abc=".into())));
     }
 
     const CHUNKED: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";

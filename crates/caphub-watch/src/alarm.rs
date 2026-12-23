@@ -47,7 +47,7 @@ macro_rules! alarm_ids {
 alarm_ids! {
     /// Unmatched KMS use.
     Kms1 => "W-KMS-1", Halt;
-    /// A switch-edge call by the old box (FORMATS §71.154): an Alarm, not a W-KMS-1 HALT.
+    /// A switch-edge call by the old box: an Alarm, not a W-KMS-1 HALT.
     Kms1Edge => "W-KMS-1-EDGE", Alarm;
     /// A duplicate nonce.
     Kms2 => "W-KMS-2", Halt;
@@ -71,7 +71,7 @@ alarm_ids! {
     Aws5 => "W-AWS-5", Alarm;
     /// A trail switched off or changed, or a digest missing.
     Aws9 => "W-AWS-9", Alarm;
-    /// The door role used S3 outside its `sealed/` grant (FORMATS §63.7).
+    /// The door role used S3 outside its `sealed/` grant.
     Aws10 => "W-AWS-10", Halt;
     /// Door-role uploads under `sealed/`: a stray name, or too many for one PCR0 (box-main 3b-1 A-1).
     Aws11 => "W-AWS-11", Alarm;
@@ -79,11 +79,11 @@ alarm_ids! {
     Aws12 => "W-AWS-12", Alarm;
     /// An action the admin guardrails deny, or an unguardable IAM/CloudFormation change.
     Aws13 => "W-AWS-13", Alarm;
-    /// A control change on a sealing key (FORMATS §71.119): grant/policy changes, deletion,
+    /// A control change on a sealing key: grant/policy changes, deletion,
     /// disable or restore; the halt scope (if any) is carried in the alarm.
     Aws15 => "W-AWS-15", Alarm;
     /// A LIVE version whose sealing key could not be resolved (pre-trail or unresolved): a
-    /// coverage gap, never a pass; the watcher exits 2 (FORMATS §71.119 amendment).
+    /// coverage gap, never a pass; the watcher exits 2 (amendment).
     Aws15Uncovered => "W-AWS-15-UNCOVERED", Alarm;
     /// A seq gap or repeat within a boot.
     Led1 => "W-LED-1", Alarm;
@@ -103,6 +103,8 @@ alarm_ids! {
     Led8 => "W-LED-8", Alarm;
     /// An unpinned record key, or a second TLS SPKI for a PCR0.
     Led9 => "W-LED-9", Alarm;
+    /// A box record refuted by the signed epoch roots, an unreadable claim, or a broken anchor-hash chain.
+    Led12 => "W-LED-12", Alarm;
     /// A leaf tag in more than one epoch.
     Led13 => "W-LED-13", Alarm;
     /// Release log: a gap, a duplicate, or a bad signature.
@@ -115,6 +117,17 @@ alarm_ids! {
     Rel4 => "W-REL-4", High;
     /// Another no-op (`NoSuchRelease`, PCR mismatch, malformed scope, bad key set).
     Rel5 => "W-REL-5", Alarm;
+    /// A `dev_passed` that is not all green: failed, skipped or not-run tests.
+    Rel6 => "W-REL-6", Alarm;
+    /// A malformed `dev_passed`.
+    Rel7 => "W-REL-7", Alarm;
+    /// The live box release's signed box config fails the box-config rule:
+    /// off the dev-only log, aws.roots_pem other than exactly Amazon Root CA 1-4, a non-AWS attestation
+    /// root, or any other refusal of pb-releaselog's shared rule.
+    Rel8 => "W-REL-8", Alarm;
+    /// The next log entry is signed by a key in force but this watcher cannot read it: a newer format of
+    /// a one-signature kind (update the watcher), or a misused key (investigate). Never junk.
+    Rel9 => "W-REL-9", Alarm;
     /// A stray or extra file under `sealed/<pcr0>/`.
     Box2 => "W-BOX-2", Alarm;
 }

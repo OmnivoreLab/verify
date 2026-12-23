@@ -1,5 +1,5 @@
-//! Live fetch end to end against an in-process TLS 1.3 server. Rules: FORMATS §10 (the TLS key on
-//! the same connection must equal the attested one), SPEC transport rule (X25519MLKEM768 only).
+//! Live fetch end to end against an in-process TLS 1.3 server. The TLS key on
+//! the same connection must equal the attested one; the transport is X25519MLKEM768 only.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -121,7 +121,7 @@ impl Nsm {
             tls_spki_sha256: tls_spki_sha256.clone(),
             record_key_id: Hash32::of(&record_key),
             record_public_key: B64u::encode(&record_key),
-            local_standin: false,
+            attestation_root_sha256: Hash32::of(&self.root_der),
         }
     }
 }

@@ -1,9 +1,9 @@
-//! caphub-release: the release tooling behind `caphub sign …` (SPEC "Release flow"; FORMATS §7,
-//! §16, §18, §24, §28, §35, §46, §49). The `caphub` binary (cli-verify's) registers
+//! caphub-release: the release tooling behind `caphub sign …`.
+//! The `caphub` binary (cli-verify's) registers
 //! [`cli::SignCmd`].
 //!
 //! Every entry is checked by dry-running it through pb-releaselog, the readers' own rules, before
-//! it is uploaded. No private key is ever written inside a git work tree (§13.8, §61.8).
+//! it is uploaded. No private key is ever written inside a git work tree.
 
 pub mod archive;
 pub mod cli;

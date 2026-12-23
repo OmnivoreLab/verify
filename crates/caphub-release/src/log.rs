@@ -1,5 +1,5 @@
 //! The writer's view of the release log, read exactly as every reader reads it: key by key through
-//! pb-releaselog's `LogVerifier` (FORMATS §24). Every candidate entry is dry-run through the same
+//! pb-releaselog's `LogVerifier`. Every candidate entry is dry-run through the same
 //! verifier before it is uploaded, so the threshold and kind rules are the readers' own.
 
 use pb_formats::releaselog::{EntryBody, KeySetMember, LogEntry};
@@ -62,7 +62,7 @@ impl LogView {
     }
 
     /// Read on from where this view ended (the key that was free last time), never from key 1
-    /// again (§69.5): after a 412 the colliding key and everything after it are read, nothing before.
+    /// again: after a 412 the colliding key and everything after it are read, nothing before.
     pub fn read_on(&mut self, store: &impl ObjectStore) -> Result<(), LogError> {
         // The end-of-log key read last time is read again (it may hold an object now). Its alarms
         // are set aside: pb-releaselog raises a delete-marker alarm once per key and count, so they
@@ -73,7 +73,7 @@ impl LogView {
             self.held = Some((self.next_key.clone(), old));
         }
         self.end_alarms = 0;
-        // No key cap (§69.5): nothing anyone writes may block publishing. Every pass reads a new key.
+        // No key cap: nothing anyone writes may block publishing. Every pass reads a new key.
         loop {
             let key = self.verifier.next_key();
             let se = store.entry(&key)?;
@@ -112,7 +112,7 @@ impl LogView {
     }
 
     /// The whole-log report (pb-releaselog `verify_log`) over exactly the objects this view read:
-    /// what the verify side judges, for checks that must match it (FORMATS §71.95).
+    /// what the verify side judges, for checks that must match it.
     pub fn report(&self) -> Result<pb_releaselog::LogReport, LogError> {
         pb_releaselog::verify_log(&self.stored, &self.trust_root).map_err(|e| match e {
             pb_releaselog::ReplayError::Paused(p) => LogError::Paused(p),
@@ -168,13 +168,13 @@ impl LogView {
     }
 
     /// The S3 key the next upload goes to (the first key with no versions; a marker-only key is
-    /// free, §35.1).
+    /// free).
     pub fn next_key(&self) -> &str {
         &self.next_key
     }
 
     /// The valid entry with the same signing bytes as `entry` (the same content, whoever signed it),
-    /// as (seq, key, stored hash). Readers compare content the same way (§34.2).
+    /// as (seq, key, stored hash). Readers compare content the same way.
     pub fn landed(&self, entry: &LogEntry) -> Option<(u64, &str, &Hash32)> {
         let want = signing_hash(entry)?;
         self.valid
@@ -185,7 +185,7 @@ impl LogView {
     }
 
     /// Whether the bucket held any object before the end of the log: an object at an entry key
-    /// before the first key with no versions (§24.1; a marker-only key counts as free, §35.1).
+    /// before the first key with no versions (a marker-only key counts as free).
     /// Objects at stray names or beyond the end are not counted.
     pub fn has_objects(&self) -> bool {
         self.any_object
@@ -199,6 +199,24 @@ impl LogView {
             && entry.prev_hash.as_ref() == Some(head))
     }
 
+    /// The entries that leave this view unsettled, as (object key, stored hash), if it is: validly signed by too few
+    /// keys to act on, and unreadable here.
+    pub fn unsettled(&self) -> Option<Vec<(String, Hash32)>> {
+        let bad: Vec<(String, Hash32)> = self
+            .verifier
+            .unsettled_entries()
+            .iter()
+            .filter_map(|(_, h)| {
+                let a = self
+                    .alarms
+                    .iter()
+                    .find(|a| a.stored_hash.as_ref() == Some(h))?;
+                Some((entry_key(a.key), h.clone()))
+            })
+            .collect();
+        (!bad.is_empty()).then_some(bad)
+    }
+
     /// Alarms raised while reading (shown to the operator; they never stop the writer).
     pub fn alarms(&self) -> &[Alarm] {
         &self.alarms
@@ -206,7 +224,9 @@ impl LogView {
 
     /// Would `bytes`, stored next at `stored_at`, be the next valid entry? Replays the same
     /// stored objects into a fresh verifier, then pushes the candidate at the end-of-log key.
-    pub fn dry_run(&self, bytes: &[u8], stored_at: UnixMillis) -> Result<(), Vec<Alarm>> {
+    /// `Ok` carries the alarms readers raise while APPLYING it (a valid entry that takes no effect,
+    /// e.g. an enrolment refused as already_enrolled or key_in_use); `Err` means refused.
+    pub fn dry_run(&self, bytes: &[u8], stored_at: UnixMillis) -> Result<Vec<Alarm>, Vec<Alarm>> {
         let mut v = LogVerifier::new(self.trust_root.clone());
         for se in &self.stored[..self.stored.len() - 1] {
             v.push(se).map_err(|_| Vec::new())?;
@@ -220,7 +240,7 @@ fn push_candidate(
     key: &str,
     bytes: &[u8],
     stored_at: UnixMillis,
-) -> Result<(), Vec<Alarm>> {
+) -> Result<Vec<Alarm>, Vec<Alarm>> {
     let candidate = StoredEntry {
         key: key.to_string(),
         stored_at,
@@ -230,10 +250,40 @@ fn push_candidate(
         full_object_checksum: true,
     };
     match v.push(&candidate) {
-        Ok(p) if p.outcome == Outcome::Applied => Ok(()),
+        Ok(p) if p.outcome == Outcome::Applied => Ok(p.alarms),
         Ok(p) => Err(p.alarms),
         Err(_) => Err(Vec::new()),
     }
+}
+
+/// The warning for a candidate readers would APPLY but that takes no effect: the alarms a dry-run
+/// returned on success (an enrolment refused as already_enrolled, key_in_use, …
+/// is a valid entry that counts in the log, enrols nothing and makes watchers alarm). `None` when the
+/// entry takes effect.
+pub fn no_effect_warning(applied: &[Alarm]) -> Option<String> {
+    if applied.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = applied
+        .iter()
+        .map(|a| match &a.kind {
+            AlarmKind::EnrolRefused {
+                seq,
+                server_id,
+                reason,
+            } => {
+                let why = serde_json::to_value(reason)
+                    .ok()
+                    .and_then(|v| v.get("why").and_then(|w| w.as_str()).map(str::to_owned))
+                    .unwrap_or_else(|| format!("{reason:?}"));
+                format!(
+                    "seq {seq} is a valid entry, but changes nothing for server {server_id}: {why}; readers apply it as a refused enrolment (alarm, nothing enrolled or revoked)"
+                )
+            }
+            _ => format!("readers would alarm on applying it: {a}"),
+        })
+        .collect();
+    Some(parts.join("; "))
 }
 
 /// SHA-256 of an entry's signing bytes: what every signer signs (shown to signers to confirm).
@@ -246,7 +296,7 @@ pub fn signing_hash(entry: &LogEntry) -> Option<Hash32> {
 pub const CLOCK_MARGIN_MS: UnixMillis = 10 * 60 * 1000;
 
 /// Dry-run a genesis candidate: is it a valid entry 1 of a log whose trust root is its own hash?
-pub fn dry_run_genesis(bytes: &[u8]) -> Result<(), Vec<Alarm>> {
+pub fn dry_run_genesis(bytes: &[u8]) -> Result<Vec<Alarm>, Vec<Alarm>> {
     let mut v = LogVerifier::new(Hash32::of(bytes));
     push_candidate(&mut v, &entry_key(1), bytes, crate::store::now_ms())
 }

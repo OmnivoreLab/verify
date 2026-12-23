@@ -1,5 +1,5 @@
-//! Epoch roots, leaf sets, inclusion and the anchor-hash chain (FORMATS §49.4–49.7, P7), built with
-//! the §49 profile and a fresh ML-DSA-65 ledger root key.
+//! Epoch roots, leaf sets, inclusion and the anchor-hash chain, built with
+//! the current profile and a fresh ML-DSA-65 ledger root key.
 
 use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair, ML_DSA_65_SIGNING};
 use caphub_verify::ledger::core::*;

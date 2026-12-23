@@ -23,7 +23,7 @@ run() {
   while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
   rm -f "$FAKE_LOG"
   env -u PB_DOCKER_NETWORK -u PB_DOCKER_ENV -u PB_RUST_IMAGE -u PB_TARGET_DIR -u PB_HOST_ROOT \
-    -u DOCKER_HOST GITHUB_ACTIONS=true CI=true PATH="$W/bin:$PATH" "${envs[@]}" "$SRC/scripts/cargo.sh" "$@" >"$W/out.txt" 2>&1 || rc=$?
+    -u PB_CACHE_ROOT -u PB_SIGNING_BOX -u PB_NET_PREFIX -u PB_NAME_PREFIX -u DOCKER_HOST GITHUB_ACTIONS=true CI=true PATH="$W/bin:$PATH" "${envs[@]}" "$SRC/scripts/cargo.sh" "$@" >"$W/out.txt" 2>&1 || rc=$?
   echo "$rc"
 }
 called() { [ -f "$FAKE_LOG" ]; }
@@ -32,7 +32,8 @@ echo "# direct mode in a GitHub Actions job"
 [ "$(run PB_CARGO_DIRECT=1 -- test -p x --locked)" = 0 ] && [ "$(tr '\n' ' ' < "$FAKE_LOG")" = "test -p x --locked " ] \
   && ok "execs cargo with the arguments unchanged" || bad "direct exec"
 [ "$(run PB_CARGO_DIRECT=1 FAKE_RC=3 -- build)" = 3 ] && ok "cargo's exit code is passed through" || bad "exit code"
-for v in PB_DOCKER_NETWORK=pb-local PB_DOCKER_ENV=X PB_RUST_IMAGE=img PB_TARGET_DIR=/t PB_HOST_ROOT=/h; do
+for v in PB_DOCKER_NETWORK=pb-local PB_DOCKER_ENV=X PB_RUST_IMAGE=img PB_TARGET_DIR=/t PB_HOST_ROOT=/h \
+         PB_CACHE_ROOT=/srv/c PB_SIGNING_BOX=/srv/s PB_NET_PREFIX=dev PB_NAME_PREFIX=dev-x; do
   [ "$(run PB_CARGO_DIRECT=1 "$v" -- build)" = 2 ] && ! called && grep -q "${v%%=*} is a docker-mode option" "$W/out.txt" \
     && ok "${v%%=*} refused in direct mode" || bad "${v%%=*} accepted in direct mode"
 done
@@ -57,7 +58,8 @@ chmod +x "$W/bin/docker"
 export FAKE_DOCKER_LOG="$W/docker.log"
 # dock <env...>: cargo.sh in docker mode with the fake docker; prints the exit code.
 dock() { rm -f "$FAKE_DOCKER_LOG"; local rc=0
-  env -u PB_CARGO_DIRECT -u PB_SESSION PATH="$W/bin:$PATH" PB_HOST_ROOT=/host-root-for-test "$@" "$SRC/scripts/cargo.sh" --version >"$W/out.txt" 2>&1 || rc=$?
+  env -u PB_CARGO_DIRECT -u PB_SESSION -u PB_DOCKER_NETWORK -u PB_NET_PREFIX -u PB_NAME_PREFIX -u PB_TARGET_DIR \
+    ${TW:+PB_CACHE_ROOT="$TW/cache" PB_SIGNING_BOX="$TW/signing-box"} PATH="$W/bin:$PATH" PB_HOST_ROOT=/host-root-for-test "$@" "$SRC/scripts/cargo.sh" --version >"$W/out.txt" 2>&1 || rc=$?
   echo "$rc"; }
 for bad_name in Bad_Name -x a "$(printf 'a%.0s' $(seq 41))" "x y"; do
   [ "$(dock PB_SESSION="$bad_name")" = 2 ] && [ ! -f "$FAKE_DOCKER_LOG" ] && grep -q 'PB_SESSION must match' "$W/out.txt" \

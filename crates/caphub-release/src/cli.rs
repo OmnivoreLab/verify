@@ -4,7 +4,8 @@
 //! The flow for every entry but genesis: `draft` (from a fresh read of the log) → `add` on each
 //! signer's machine → `check` → `publish`. Exit codes, the same as `caphub verify`: 0 done,
 //! 1 refused (readers would not apply it), 2 could not run (usage, I/O, bad input; never a pass),
-//! 3 re-sign needed (another valid entry landed first; the rebased draft was written).
+//! 3 re-sign needed (another valid entry landed first; the rebased draft was written), 9 an off switch that may
+//! not reach every box.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,6 +27,8 @@ use caphub_s3::client::{Addressing, Creds, S3Client, S3Config};
 pub const EXIT_REFUSED: u8 = 1;
 pub const EXIT_ERROR: u8 = 2;
 pub const EXIT_RESIGN: u8 = 3;
+/// An off switch that may not reach every box: an entry before it cannot be read here and may be genuine.
+pub const EXIT_HALT_PARTIAL: u8 = 9;
 
 #[derive(Debug, Subcommand)]
 pub enum SignCmd {
@@ -89,6 +92,11 @@ pub enum SignCmd {
         log: OptLogArgs,
         #[command(flatten)]
         key: KeyArgs,
+        /// A box Release's box config (the file whose SHA-256 is body.box_config_sha256): REQUIRED
+        /// for such a Release and refused for every other entry. Off the dev-only log it must pass
+        /// the shared box-config rule and hold exactly Amazon Root CA 1-4.
+        #[arg(long)]
+        box_config: Option<PathBuf>,
     },
     /// Would readers apply this draft now? (A dry-run through pb-releaselog.)
     Check {
@@ -96,8 +104,11 @@ pub enum SignCmd {
         draft: PathBuf,
         #[command(flatten)]
         log: LogArgs,
+        /// As for `add`: a box Release's box config, required for one, refused otherwise.
+        #[arg(long)]
+        box_config: Option<PathBuf>,
     },
-    /// Upload a signed draft (FORMATS §24.6). On "re-sign needed" the rebased draft is written to
+    /// Upload a signed draft. On "re-sign needed" the rebased draft is written to
     /// --resign-out and the exit code is 3.
     Publish {
         #[arg(long)]
@@ -107,9 +118,9 @@ pub enum SignCmd {
         #[arg(long)]
         resign_out: PathBuf,
     },
-    /// Archive an activated box version's attestation (FORMATS §71.95) at attestations/<pcr0>.json:
+    /// Archive an activated box version's attestation at attestations/<pcr0>.json:
     /// the exact COSE_Sign1 document (from the box at activation, or pb-ledger's stored box-attest,
-    /// §19.5) is wrapped, checked exactly as `caphub verify` checks it against a fresh read of the
+    /// as stored) is wrapped, checked exactly as `caphub verify` checks it against a fresh read of the
     /// log, and written to --out and/or uploaded create-only (--upload; every upload needs the
     /// user's explicit yes: the files are permanent).
     ArchiveAttestation {
@@ -140,7 +151,7 @@ pub enum SignCmd {
         #[arg(long)]
         upload: bool,
     },
-    /// Write a ledger pin file (FORMATS §49.6–49.8) for a reviewed release.
+    /// Write a ledger pin file for a reviewed release.
     #[command(subcommand)]
     Pin(PinCmd),
 }
@@ -194,7 +205,7 @@ pub struct KeyArgs {
     #[arg(long, conflicts_with = "external")]
     pub key: Option<PathBuf>,
     /// Sign with --key as this member id instead of the id in the key file: for a key the key set
-    /// lists as both an engineer and a manager (FORMATS §18.2). That member must hold this key.
+    /// lists as both an engineer and a manager. That member must hold this key.
     #[arg(long = "as", requires = "key", conflicts_with = "external")]
     pub as_id: Option<String>,
     /// A signer program: reads the signing bytes on stdin, prints a base64url signature.
@@ -214,7 +225,7 @@ pub struct KeyArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DraftKind {
-    /// A release from reproducible-build manifests (FORMATS §46).
+    /// A release from reproducible-build manifests.
     Release {
         #[arg(long)]
         component: String,
@@ -233,15 +244,20 @@ pub enum DraftKind {
         build_record: Option<String>,
         #[arg(long, value_parser = ["prod", "dev"])]
         log_name: String,
-        /// The committed release/box-config.<log>.json at the release commit (§71.18).
+        /// The committed release/box-config.<log>.json at the release commit.
         #[arg(long)]
         box_config: PathBuf,
         /// A build manifest of the last activated release of this component, when there is one:
-        /// the new mode A key list must extend its list (§71.17).
+        /// the new mode A key list must extend its list.
         #[arg(long)]
         previous_manifest: Option<PathBuf>,
+        /// box-main.<arch>.json (a BoxMain) from the box build. Required for a box
+        /// release, refused for any other.
+        #[arg(long)]
+        box_main: Option<PathBuf>,
     },
     RunStaging {
+        /// The release or integration entry.
         #[arg(long)]
         release_seq: u64,
     },
@@ -254,6 +270,7 @@ pub enum DraftKind {
         release_seq: u64,
     },
     StagingPassed {
+        /// The release or integration entry.
         #[arg(long)]
         release_seq: u64,
         /// The staging runner's report (its SHA-256 goes in the entry).
@@ -323,7 +340,7 @@ pub enum PinCmd {
         /// band: the pin is written only if the key file matches it.
         #[arg(long)]
         expect_root_key_id: String,
-        /// Rotation (§71.49): the committed pin; the new key is appended from --from-epoch.
+        /// Rotation: the committed pin; the new key is appended from --from-epoch.
         #[arg(long, requires = "from_epoch")]
         previous: Option<PathBuf>,
         #[arg(long, requires = "previous")]
@@ -332,7 +349,7 @@ pub enum PinCmd {
         out: PathBuf,
     },
     /// release/ledger-anchor.<env>.json for the anchor contract (EIP-55 address). With --previous and
-    /// --from-epoch, a rotation: the committed pin plus the new contract from that epoch (§71.25).
+    /// --from-epoch, a rotation: the committed pin plus the new contract from that epoch.
     Anchor {
         #[arg(long, value_parser = ["local", "dev", "staging", "prod"])]
         env: String,
@@ -345,11 +362,15 @@ pub enum PinCmd {
         #[arg(long)]
         out: PathBuf,
     },
-    /// release/box-config.<log>.json from a draft (§71.18): checked and written canonical. With
-    /// --previous (the committed file), the mode A key list must extend it (§71.17).
+    /// release/box-config.<log>.json from a draft: checked and written canonical. With
+    /// --previous (the committed file), the mode A key list must extend it.
     BoxConfig {
         #[arg(long, value_parser = ["prod", "dev"])]
         log: String,
+        /// The trust root (64 hex) of the log this config is for: the shared box-config rule
+        /// (pb_releaselog::box_config_refusal) is keyed on it, never on --log.
+        #[arg(long)]
+        trust_root: String,
         #[arg(long)]
         draft: PathBuf,
         #[arg(long)]
@@ -357,7 +378,7 @@ pub enum PinCmd {
         #[arg(long)]
         out: PathBuf,
     },
-    /// release/historic-certs.<log>.json (§71.19, §71.21): the --previous file's entries plus each
+    /// release/historic-certs.<log>.json: the --previous file's entries plus each
     /// --cert (DER file) and --cert-sha256.
     HistoricCerts {
         #[arg(long, value_parser = ["prod", "dev"])]
@@ -383,6 +404,16 @@ fn log_name(s: &str) -> LogName {
 
 fn read_file(p: &Path) -> Res<Vec<u8>> {
     std::fs::read(p).map_err(|e| err(format!("{}: {e}", p.display())))
+}
+
+/// staging-package gate for `sign add` / `sign check` (the signing command):
+/// a box Release is signed only with its box config in hand, and only if that config passes the
+/// shared rule and pins exactly Amazon Root CA 1-4 (compiled into caphub-verify) off the dev-only log.
+/// An unreadable file is an error (exit 2); every mismatch or refusal is REFUSED (exit 1).
+fn box_config_gate(body: &EntryBody, trust_root: &str, box_config: Option<&Path>) -> Res<()> {
+    let bytes = box_config.map(read_file).transpose()?;
+    let root = root_of(trust_root)?;
+    caphub_verify::awsroots::release_box_config_gate(body, &root, bytes.as_deref()).map_err(refused)
 }
 
 /// Printable text from untrusted input: cli-verify's own sanitiser, so both commands print alike.
@@ -435,17 +466,80 @@ fn open_store(store: &str, s3: &S3Args) -> Res<Box<dyn ObjectStore>> {
         Some(r) => r,
         None => return Err(err("--s3-region or AWS_REGION is needed")),
     };
+    Ok(Box::new(S3Store::new(s3_client(bucket, &region, s3)?)))
+}
+
+/// An S3 client for `bucket` (credentials from the environment).
+fn s3_client(bucket: &str, region: &str, s3: &S3Args) -> Res<S3Client> {
     let endpoint = s3
         .s3_endpoint
         .clone()
         .unwrap_or_else(|| format!("https://s3.{region}.amazonaws.com"));
-    let mut cfg = S3Config::new(&endpoint, &region, bucket.trim_end_matches('/'));
+    let mut cfg = S3Config::new(&endpoint, region, bucket.trim_end_matches('/'));
     if s3.s3_path_style {
         cfg.addressing = Addressing::Path;
     }
     cfg.allow_plain_http = s3.s3_allow_http;
     cfg.creds = Creds::from_env();
-    Ok(Box::new(S3Store::new(S3Client::new(cfg).map_err(err)?)))
+    S3Client::new(cfg).map_err(err)
+}
+
+/// What to say of an off switch while the log holds an entry that only newer readers may act on.
+pub(crate) fn partial_off(v: &LogView, body: &EntryBody) -> Option<String> {
+    if !matches!(body, EntryBody::OffSwitch { .. }) {
+        return None;
+    }
+    let (key, hash) = v.unsettled()?.into_iter().next()?;
+    Some(format!(
+        "THIS OFF SWITCH MAY NOT REACH EVERY BOX: {key} (stored sha256 {}) IS SIGNED BY ONE KEY AND CANNOT BE READ BY THIS PROGRAM. THE PRIVATE HALT COMMAND COVERS THE REST.",
+        hash.0
+    ))
+}
+
+/// The end of a command that did its part: an off switch that may miss a box never exits 0.
+fn finish(partial: Option<String>) -> Res<()> {
+    let Some(line) = partial else {
+        return Ok(());
+    };
+    println!("{line}");
+    Err((EXIT_HALT_PARTIAL, "see the last line above".into()))
+}
+
+/// Refuses a body this log does not admit (kinds::admission), judged on the readers'
+/// whole-log report of the log as read now. An off switch is never refused: `partial_off` says what it may miss.
+fn admit(v: &LogView, body: &EntryBody) -> Res<()> {
+    if matches!(body, EntryBody::OffSwitch { .. }) {
+        return Ok(());
+    }
+    if let Some(bad) = v.unsettled() {
+        let allowed = match body {
+            EntryBody::VoidEntry { stored_sha256, .. } => {
+                bad.iter().any(|(_, h)| h == stored_sha256)
+            }
+            // The way to take a stolen key out while its thief keeps writing.
+            EntryBody::KeySet { .. } => true,
+            _ => false,
+        };
+        if !allowed {
+            let (key, hash) = &bad[bad.len() - 1];
+            return Err(refused(format!(
+                "REFUSED: {key} (stored sha256 {}) is signed by one key and cannot be read by this program: only off switches and new key sets are signed until a void_entry naming it has landed (2 engineers or 2 managers)",
+                hash.0
+            )));
+        }
+    } else if matches!(body, EntryBody::VoidEntry { .. }) {
+        return Err(refused(
+            "nothing to declare void: every signed entry of this log is readable here",
+        ));
+    }
+    if let EntryBody::RunStaging { release_seq } = body {
+        // An integration holds no images, so no dev_passed can match it.
+        if kinds::is_integration(v, *release_seq) {
+            return Ok(());
+        }
+    }
+    let report = v.report().map_err(err)?;
+    kinds::admission(&report, body).map_err(refused)
 }
 
 fn view(a: &LogArgs) -> Res<(Box<dyn ObjectStore>, Hash32, LogView)> {
@@ -609,7 +703,7 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
             log_name,
             ceremony,
         } => {
-            // §16: `dev` → trust-root.dev.sha256; the staging + production log → trust-root.sha256, made
+            // `dev` → trust-root.dev.sha256; the staging + production log → trust-root.sha256, made
             // only in the managers' ceremony (and landed by a reviewed merge request).
             let want = if log_name == "prod" {
                 "trust-root.sha256"
@@ -633,6 +727,7 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
         SignCmd::Draft { log, out, kind } => {
             let (_, root, v) = view(&log)?;
             let body = draft_body(&v, &root, kind)?;
+            admit(&v, &body)?;
             let e = draft::next(&v, body, now_ms()).map_err(err)?;
             write_draft(&out, &e)?;
             println!(
@@ -640,19 +735,26 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
                 e.seq
             );
             println!("signing bytes SHA-256: {}", draft::summary(&e).1 .0);
-            Ok(())
+            finish(partial_off(&v, &e.body))
         }
         SignCmd::Add {
             draft: d,
             log,
             key,
             expect_signing_sha256,
+            box_config,
         } => {
             let mut e = draft::read(&d).map_err(err)?;
+            let mut partial = None;
             let members: Vec<KeySetMember> = match (&log.store, &log.trust_root, e.seq) {
                 // Entry 1 carries its own key set; it is never signed for a bucket that already
                 // holds a log (a second entry 1 is equivocation material).
                 (Some(store), None, 1) => {
+                    if box_config.is_some() {
+                        return Err(refused(
+                            "--box-config is only for a box Release, not entry 1",
+                        ));
+                    }
                     // Any root reads the listing; only "is the bucket empty" matters here.
                     let store = open_store(store, &log.s3)?;
                     let v = LogView::read(&store.as_ref(), &Hash32("0".repeat(64))).map_err(err)?;
@@ -673,13 +775,16 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
                         s3: log.s3.clone(),
                     })?;
                     // Bind the draft to the log as read now: a stale or foreign draft would make
-                    // a signed fork (§24.2 equivocation).
+                    // a signed fork (equivocation).
                     if !v.is_next(&e).map_err(err)? {
                         return Err(refused(format!(
                             "this draft (seq {}) is not the next entry of this log: draft it again or rebase it",
                             e.seq
                         )));
                     }
+                    admit(&v, &e.body)?;
+                    partial = partial_off(&v, &e.body);
+                    box_config_gate(&e.body, tr, box_config.as_deref())?;
                     v.key_set().map_err(err)?.1.to_vec()
                 }
                 _ => {
@@ -710,17 +815,39 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
                 e.seq,
                 e.signatures.len()
             );
-            Ok(())
+            finish(partial)
         }
-        SignCmd::Check { draft: d, log } => {
+        SignCmd::Check {
+            draft: d,
+            log,
+            box_config,
+        } => {
             let e = draft::read(&d).map_err(err)?;
             let (_, _, v) = view(&log)?;
+            box_config_gate(&e.body, &log.trust_root, box_config.as_deref())?;
             let bytes = draft::bytes(&e).map_err(err)?;
             if e.seq == 1 {
                 genesis::check(&e).map_err(refused)?;
             } else {
-                v.dry_run(&bytes, now_ms() - crate::log::CLOCK_MARGIN_MS)
+                admit(&v, &e.body)?;
+                let applied = v
+                    .dry_run(&bytes, now_ms() - crate::log::CLOCK_MARGIN_MS)
                     .map_err(|a| refused(genesis::describe(&a)))?;
+                if let Some(w) = crate::log::no_effect_warning(&applied) {
+                    eprintln!("WARNING: {w}");
+                    println!(
+                        "seq {} would be applied by every reader, but takes no effect",
+                        e.seq
+                    );
+                    return Ok(());
+                }
+                if let Some(line) = partial_off(&v, &e.body) {
+                    println!(
+                        "seq {} would be applied by the readers that cannot read that entry either",
+                        e.seq
+                    );
+                    return finish(Some(line));
+                }
             }
             println!("seq {} would be applied by every reader", e.seq);
             Ok(())
@@ -733,6 +860,12 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
             let e = draft::read(&d).map_err(err)?;
             let root = root_of(&log.trust_root)?;
             let store = open_store(&log.store, &log.s3)?;
+            let mut partial = None;
+            if e.seq != 1 {
+                let v = LogView::read(&store.as_ref(), &root).map_err(err)?;
+                admit(&v, &e.body)?;
+                partial = partial_off(&v, &e.body);
+            }
             match publish(&store.as_ref(), &root, &e) {
                 Ok(Published::Landed {
                     key,
@@ -740,7 +873,12 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
                     stored_hash,
                 }) => {
                     println!("seq {seq} landed at {key} (stored hash {})", stored_hash.0);
-                    Ok(())
+                    // An unreadable entry may have landed just before it.
+                    if partial.is_none() && matches!(e.body, EntryBody::OffSwitch { .. }) {
+                        let v = LogView::read(&store.as_ref(), &root).map_err(err)?;
+                        partial = partial_off(&v, &e.body);
+                    }
+                    finish(partial)
                 }
                 Ok(Published::ResignNeeded { draft: rebased }) => {
                     // An unsigned rebased draft: replacing an older one is harmless.
@@ -755,7 +893,7 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
                         ),
                     ))
                 }
-                // §69.9: a signed entry refused as too early can still land later if nothing else
+                // a signed entry refused as too early can still land later if nothing else
                 // takes its seq. Signers who abandon it publish a following entry at once.
                 Err(PublishError::Invalid(why)) if why.contains("14 days") => Err(refused(format!(
                     "readers would not apply this entry yet: {why}\nIf you ABANDON this signed entry, publish another entry now (any kind, e.g. `caphub sign draft … watcher-version`), so its seq {} is used and it can never land later. Otherwise keep it private and publish it once it is due.",
@@ -907,14 +1045,17 @@ fn run_inner(cmd: SignCmd) -> Res<()> {
         }
         SignCmd::Pin(PinCmd::BoxConfig {
             log,
+            trust_root,
             draft,
             previous,
             out,
         }) => {
             let log = log_name(&log);
+            let root = root_of(&trust_root)?;
             let prev = previous.as_deref().map(read_file).transpose()?;
             let bytes = relfiles::write_box_config(&read_file(&draft)?, log, prev.as_deref())
                 .map_err(refused)?;
+            kinds::box_config_check(&root, &bytes).map_err(refused)?;
             pin_name(&out, &format!("box-config.{}.json", log.as_str()))?;
             write_new(&out, &bytes)?;
             println!("box_config_sha256 {}", Hash32::of(&bytes).0);
@@ -1005,7 +1146,11 @@ fn draft_body(v: &LogView, root: &Hash32, kind: DraftKind) -> Res<EntryBody> {
             log_name,
             box_config,
             previous_manifest,
+            box_main,
         } => {
+            // deny_unknown_fields (pb-formats): only the three BoxMain fields.
+            let box_main: Option<pb_formats::releaselog::BoxMain> =
+                box_main.as_deref().map(read_json).transpose()?;
             let ms: Vec<BuildManifest> =
                 manifests.iter().map(|p| read_json(p)).collect::<Res<_>>()?;
             let log = self::log_name(&log_name);
@@ -1025,6 +1170,7 @@ fn draft_body(v: &LogView, root: &Hash32, kind: DraftKind) -> Res<EntryBody> {
                 build_record,
                 log,
                 trust_root: root,
+                box_main,
             }))
         }
         DraftKind::RunStaging { release_seq } => {

@@ -1,4 +1,4 @@
-//! `verify rebuild` comparison (FORMATS §46.4–46.5): a build manifest must match the release entry
+//! `verify rebuild` comparison: a build manifest must match the release entry
 //! on image, log, commit, trust_root_sha256, input_fingerprint, docker_image_id and pcrs.
 
 use caphub_verify::rebuild::compare;
@@ -32,12 +32,14 @@ fn release() -> LogEntry {
             commit: COMMIT.into(),
             source_sha256: Hash32::of(b"src"),
             images: vec![ImageRef {
-                name: "box-eif".into(),
+                name: "box".into(),
                 digest: format!("sha256:{}", "cd".repeat(32)),
                 inputs_sha256: Hash32::of(b"inputs"),
             }],
             pcrs: Some(pcrs("5a")),
             build_record: None,
+            box_config_sha256: None,
+            box_main: None,
         },
         signatures: vec![],
     }
@@ -46,7 +48,7 @@ fn release() -> LogEntry {
 fn manifest() -> BuildManifest {
     BuildManifest {
         v: 1,
-        image: "box-eif".into(),
+        image: "box".into(),
         log: "prod".into(),
         commit: COMMIT.into(),
         trust_root_sha256: Hash32::of(format!("{}\n", root().0).as_bytes()),
@@ -58,7 +60,7 @@ fn manifest() -> BuildManifest {
             version: "x".into(),
             sha256: Hash32::of(b"any"),
         }],
-        // FORMATS §71.18: bound by PCR0 through the baked config; not compared by verify rebuild.
+        // bound by PCR0 through the baked config; not compared by verify rebuild.
         box_config_sha256: Hash32::of(b"box config"),
         rulebook_mode_a_kms_arns: vec![format!(
             "arn:aws:kms:eu-west-1:111111111111:key/{}",

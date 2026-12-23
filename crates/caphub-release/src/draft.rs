@@ -1,4 +1,4 @@
-//! Entry drafts (FORMATS §7, §24.6): the exact entry to upload, collected signature by signature
+//! Entry drafts: the exact entry to upload, collected signature by signature
 //! on each signer's machine. The draft file is the entry's canonical JSON; its signing bytes
 //! (`LogEntry::signing_bytes`, signatures cleared) never change while signatures are added.
 
@@ -51,7 +51,7 @@ pub fn next(
     })
 }
 
-/// The same draft rebased onto the log's current head (after another entry landed first, §24.6).
+/// The same draft rebased onto the log's current head (after another entry landed first).
 /// Signatures are dropped: seq and prev_hash are inside the signed bytes.
 pub fn rebase(view: &LogView, entry: &LogEntry) -> Result<LogEntry, DraftError> {
     next(view, entry.body.clone(), entry.created_at)

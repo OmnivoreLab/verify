@@ -1,4 +1,4 @@
-//! Genesis (FORMATS §16, §18.2, §24.2–24.3): entry 1 is a `key_set` with a fresh random `log_id`,
+//! Genesis: entry 1 is a `key_set` with a fresh random `log_id`,
 //! signed by 2 of its own managers. Its stored-bytes hash is the trust root, written as 64 lowercase
 //! hex characters and a newline to `release/trust-root.sha256` (staging + production) or
 //! `release/trust-root.dev.sha256` (log `dev`). The staging + production genesis is a ceremony
@@ -25,7 +25,7 @@ pub enum GenesisError {
     Io(String),
 }
 
-/// The unsigned entry 1 for `members`, with a fresh 32-byte random log_id (§24.2).
+/// The unsigned entry 1 for `members`, with a fresh 32-byte random log_id.
 pub fn draft(members: Vec<KeySetMember>, created_at: UnixMillis) -> Result<LogEntry, GenesisError> {
     for r in [Role::StagingRunner, Role::WatcherOff] {
         if !members.iter().any(|m| m.role == r) {
@@ -66,7 +66,7 @@ pub fn check(entry: &LogEntry) -> Result<Hash32, GenesisError> {
     Ok(Hash32::of(&bytes))
 }
 
-/// The trust-root file's content: 64 lowercase hex characters and a newline (§16).
+/// The trust-root file's content: 64 lowercase hex characters and a newline.
 pub fn trust_root_file(root: &Hash32) -> String {
     format!("{}\n", root.0)
 }

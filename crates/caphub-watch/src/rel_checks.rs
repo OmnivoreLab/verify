@@ -1,21 +1,28 @@
 //! Release-log alarms (ALARMS.md W-REL-1..5), from pb-releaselog.
 //!
 //! pb-releaselog reads the log and turns every object that takes no effect into an alarm with a typed
-//! reason (FORMATS §14.11, §24, §34, §35). The watcher only maps each one to its W-REL id. It reads
+//! reason. The watcher only maps each one to its W-REL id. It reads
 //! alarms per key, from each `push` (`Pushed.alarms`); the report keeps only the most recent ones.
 //! Keys that are not entries, and entries after the end of the log, are alarms too.
 
 use crate::alarm::{Alarm, AlarmId};
-use pb_releaselog::{Alarm as LogAlarm, AlarmKind, Invalid, LogReport};
+use pb_formats::integration::Integration;
+use pb_formats::releaselog::EntryBody;
+use pb_formats::{Hash32, UnixMillis};
+use pb_releaselog::{
+    key_number, parse_entry, Alarm as LogAlarm, AlarmKind, Invalid, LogReport, LogVerifier,
+    Outcome, Pause, StoredEntry,
+};
+use std::collections::BTreeMap;
 
 /// The W-REL id for one pb-releaselog alarm.
 pub fn rel_id(kind: &AlarmKind) -> AlarmId {
     match kind {
         AlarmKind::Equivocation { .. } => AlarmId::Rel4,
-        // §69.6: a fork signed by one key (a 1-signer kind) is an ordinary alarm, grouped per key.
+        // a fork signed by one key (a 1-signer kind) is an ordinary alarm, grouped per key.
         AlarmKind::SingleSignerFork { .. } => AlarmId::Rel1,
         AlarmKind::DeleteMarkers { .. } | AlarmKind::ExtraVersions { .. } => AlarmId::Rel3,
-        // §71.20: a signed entry refused on content maps by its reason, like an ignored one (the
+        // a signed entry refused on content maps by its reason, like an ignored one (the
         // first occurrence is the signers' act; verify exits 3 for it, 5 for replays).
         AlarmKind::Ignored { reason } | AlarmKind::SignedRefused { reason, .. } => match reason {
             Invalid::TooEarly { .. } => AlarmId::Rel2,
@@ -43,8 +50,22 @@ pub fn rel_id(kind: &AlarmKind) -> AlarmId {
             | Invalid::BadPcrs
             | Invalid::Pcr0Mismatch
             | Invalid::BadScope
-            | Invalid::BadKeySet { .. } => AlarmId::Rel5,
+            | Invalid::BadKeySet { .. }
+            | Invalid::BadIntegration { .. }
+            | Invalid::NoSuchIntegration { .. }
+            | Invalid::OlderIntegration { .. }
+            | Invalid::BadVoidEntry { .. }
+            // box_config_sha256 / box_main malformed, split, or on a non-box release.
+            | Invalid::BadReleaseBoxFields
+            // a box release past the log's ceiling without box_config_sha256 / box_main.
+            | Invalid::BoxFieldsMissing { .. }
+            // box_main lists the dev-only dev-log feature on a non-dev-only log.
+            | Invalid::DevLogOffCapdev => AlarmId::Rel5,
+            // A dev_passed that takes no effect, by reason (one id each).
+            Invalid::DevNotAllGreen { .. } => AlarmId::Rel6,
+            Invalid::BadDevPassed { .. } => AlarmId::Rel7,
         },
+        AlarmKind::UnreadableSigned { .. } => AlarmId::Rel9,
         // A kind this watcher doesn't know (e.g. from a newer pb-releaselog) is never dropped: a
         // plain W-REL-1 until it is mapped (SignedRefused is mapped above, by reason).
         #[allow(unreachable_patterns)]
@@ -57,7 +78,7 @@ pub fn from_log_alarm(a: &LogAlarm) -> Alarm {
     Alarm {
         id: rel_id(&a.kind),
         subject: match &a.kind {
-            // §69.6 "grouped per signing key": one subject per key, whatever key it hit.
+            // Grouped per signing key: one subject per key, whatever key it hit.
             AlarmKind::SingleSignerFork { key_id, .. } => {
                 format!("release-log signing key {}", key_id.0)
             }
@@ -68,10 +89,10 @@ pub fn from_log_alarm(a: &LogAlarm) -> Alarm {
     }
 }
 
-/// Report-level alarms: stray keys under `entries/` and entry keys after the end of the log (a key
+/// Everything the log itself is to blame for: the reader's own alarms, stray keys under `entries/` and entry keys after the end of the log (a key
 /// missing in the middle hides everything after it).
 pub fn from_report(r: &LogReport) -> Vec<Alarm> {
-    let mut out = Vec::new();
+    let mut out: Vec<Alarm> = r.alarms.iter().map(from_log_alarm).collect();
     for k in &r.stray_keys {
         out.push(Alarm {
             id: AlarmId::Rel3,
@@ -95,6 +116,67 @@ pub fn from_report(r: &LogReport) -> Vec<Alarm> {
     out
 }
 
+/// A published integration that no activation has named yet. It changes nothing until then, so it is no alarm, but
+/// people can object to it only while they can see it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingIntegration {
+    pub seq: u64,
+    /// When readers could first see the entry: its 14 days count from here.
+    pub visible_at: UnixMillis,
+    pub staging_passed: bool,
+    pub integration: Box<Integration>,
+}
+
+/// The integrations waiting for activation, oldest first, in the log that `entries` holds.
+pub fn waiting_integrations(
+    entries: &[StoredEntry],
+    trust_root: &Hash32,
+) -> Result<Vec<WaitingIntegration>, Pause> {
+    let by_key: BTreeMap<u64, &StoredEntry> = entries
+        .iter()
+        .filter_map(|e| Some((key_number(&e.key)?, e)))
+        .collect();
+    let mut log = LogVerifier::new(trust_root.clone());
+    let mut waiting: BTreeMap<u64, WaitingIntegration> = BTreeMap::new();
+    let mut visible_at = UnixMillis::MIN;
+    for k in 1u64.. {
+        let Some(stored) = by_key.get(&k).copied().filter(|e| e.versions > 0) else {
+            break;
+        };
+        visible_at = visible_at.max(stored.stored_at);
+        if log.push(stored)?.outcome != Outcome::Applied {
+            continue;
+        }
+        let bytes = stored.bytes.as_ref().expect("an applied object has bytes");
+        let entry = parse_entry(bytes).expect("an applied object parses");
+        match entry.body {
+            EntryBody::Integration { integration } => {
+                waiting.insert(
+                    entry.seq,
+                    WaitingIntegration {
+                        seq: entry.seq,
+                        visible_at,
+                        staging_passed: false,
+                        integration,
+                    },
+                );
+            }
+            EntryBody::StagingPassed { release_seq, .. } => {
+                if let Some(w) = waiting.get_mut(&release_seq) {
+                    w.staging_passed = true;
+                }
+            }
+            EntryBody::IntegrationActivation {
+                integration_seq, ..
+            } => {
+                waiting.remove(&integration_seq);
+            }
+            _ => {}
+        }
+    }
+    Ok(waiting.into_values().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +191,13 @@ mod tests {
             (AlarmKind::Equivocation { seq: 3, what: "x" }, AlarmId::Rel4),
             (AlarmKind::DeleteMarkers { count: 1 }, AlarmId::Rel3),
             (AlarmKind::ExtraVersions { count: 2 }, AlarmId::Rel3),
+            (
+                AlarmKind::UnreadableSigned {
+                    seq: 4,
+                    reason: Invalid::NonCanonical,
+                },
+                AlarmId::Rel9,
+            ),
             (ignored(Invalid::TooEarly { elapsed_ms: 1 }), AlarmId::Rel2),
             (
                 ignored(Invalid::SeqNotNext {
@@ -136,6 +225,31 @@ mod tests {
             ),
             (ignored(Invalid::Pcr0Mismatch), AlarmId::Rel5),
             (ignored(Invalid::BadScope), AlarmId::Rel5),
+            (
+                ignored(Invalid::BadIntegration { reason: "x".into() }),
+                AlarmId::Rel5,
+            ),
+            (
+                ignored(Invalid::NoSuchIntegration { integration_seq: 9 }),
+                AlarmId::Rel5,
+            ),
+            (
+                ignored(Invalid::BadVoidEntry { reason: "x" }),
+                AlarmId::Rel5,
+            ),
+            (
+                ignored(Invalid::DevNotAllGreen {
+                    passed: 9,
+                    failed: 0,
+                    skipped: 1,
+                    not_run: 0,
+                }),
+                AlarmId::Rel6,
+            ),
+            (
+                ignored(Invalid::BadDevPassed { reason: "x" }),
+                AlarmId::Rel7,
+            ),
             (ignored(Invalid::PrevHashMismatch), AlarmId::Rel1),
             (
                 AlarmKind::SingleSignerFork {
@@ -189,6 +303,11 @@ mod tests {
             stray_keys: vec!["entries/junk".into()],
             beyond_end: vec![],
             fresh: true,
+            releases: Default::default(),
+            dev_passed: vec![],
+            dev_runner_since: None,
+            last_off_all: None,
+            last_off_box_version: Default::default(),
             box_versions_off: Default::default(),
             box_version_periods: Default::default(),
             first_equivocation: None,
@@ -197,6 +316,7 @@ mod tests {
             enrolled_servers: Default::default(),
             break_glass: vec![],
             break_glass_total: 0,
+            integrations: Default::default(),
         };
         let a = from_report(&r);
         assert_eq!(a.len(), 1);
@@ -233,6 +353,8 @@ mod signed_refused_tests {
                 first,
             };
             assert_eq!(rel_id(&k(Invalid::Pcr0Mismatch)), AlarmId::Rel5);
+            // a malformed or misplaced box_config_sha256 / box_main.
+            assert_eq!(rel_id(&k(Invalid::BadReleaseBoxFields)), AlarmId::Rel5);
             assert_eq!(
                 rel_id(&k(Invalid::TooEarly { elapsed_ms: 1 })),
                 AlarmId::Rel2

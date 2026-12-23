@@ -1,4 +1,4 @@
-//! Signing keys (FORMATS §7, §13.8, §61.8).
+//! Signing keys.
 //!
 //! Two kinds of signer, both behind [`Signer`]:
 //! - [`SoftwareKey`]: a software ML-DSA-65 key held as its 32-byte seed in a key file. The file is
@@ -143,7 +143,7 @@ impl SoftwareKey {
 
 impl SoftwareKey {
     /// The same key signing as another key-set member id. Only for a key the key set lists under
-    /// several ids (one engineer id and one manager id, FORMATS §18.2): the caller checks that
+    /// several ids (one engineer id and one manager id): the caller checks that
     /// `id` names a member holding exactly this public key.
     pub fn signing_as(mut self, id: &str) -> Self {
         self.id = id.to_string();
@@ -302,7 +302,7 @@ pub fn refuse_git_tree(path: &Path) -> Result<(), KeyError> {
     Ok(())
 }
 
-/// A signer process (§7; L4 leaves the device open). `program args…` gets the signing bytes on
+/// A signer process (L4 leaves the device open). `program args…` gets the signing bytes on
 /// stdin and must print one base64url signature on stdout and exit 0.
 #[derive(Debug, Clone)]
 pub struct ExternalSigner {

@@ -6,9 +6,9 @@
 //! each is stored at `<dir>/versions/<version_id>`.
 //!
 //! The rows are in S3's ListObjectVersions order (a key's rows together, newest first), never
-//! re-sorted: the last version row of a key is its oldest version, the object (FORMATS §69.4).
+//! re-sorted: the last version row of a key is its oldest version, the object.
 //!
-//! The listing and checksum rules (FORMATS §24.4–24.5, §34.1, §35.1, §69.3–69.4: only keys
+//! The listing and checksum rules (only keys
 //! exactly `entries/<12 digits>.json` are considered, others ignored; the oldest version is the
 //! object; delete markers counted; a full-object checksum counts only with checksum_type
 //! FULL_OBJECT, otherwise a deterministic no-op; a mismatch a pause; objects read up to 1 MiB + 1
@@ -234,7 +234,7 @@ mod tests {
                 {"key": keys[1], "stored_at": 1, "checksum_sha256": wrong, "checksum_type": "FULL_OBJECT"},
                 {"key": keys[2], "stored_at": 1},
                 {"key": keys[3], "stored_at": 1, "checksum_sha256": wrong, "checksum_type": "COMPOSITE"},
-                // A correct checksum without checksum_type FULL_OBJECT is a no-op (§69.4).
+                // A correct checksum without checksum_type FULL_OBJECT is a no-op.
                 {"key": keys[4], "stored_at": 1, "checksum_sha256": good},
             ]),
         );
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn spec_formats_69_3_odd_keys_are_ignored_unsafe_version_ids_fail_the_read() {
-        // Only entries/<12 digits>.json keys are read (FORMATS §69.3); any other name, a path
+        // Only entries/<12 digits>.json keys are read; any other name, a path
         // trick included, is ignored before any path is built. A version id becomes a file path
         // under versions/, so an unsafe one still fails the whole read.
         let d = mirror_dir("badkey");

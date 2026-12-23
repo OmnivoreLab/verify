@@ -1,4 +1,4 @@
-//! Box attestation check (SPEC "Checks the box runs" 1, "Watchers: Live box"; FORMATS §10, §13.8).
+//! Box attestation check (SPEC "Checks the box runs" 1, "Watchers: Live box").
 //!
 //! Accept an `AttestationResponse` only if:
 //! - the document is a COSE_Sign1 (untagged or tag 18) whose protected header is exactly ES384,
@@ -55,11 +55,16 @@ pub enum AttestRefusal {
     TlsKeyConnection,
     #[error("record key does not match user_data / record_key_id")]
     RecordKey,
+    /// The box reports (outside the signed document) a different attestation root than the one
+    /// we verified it against: its measured config is not the config we bound.
+    #[error("the box reports attestation root {0}, not the root we verified against")]
+    RootClaim(String),
 }
 
 /// What the caller requires.
 pub struct Expect<'a> {
-    /// Pinned roots (DER): the AWS Nitro Enclaves root.
+    /// Pinned roots (DER): the attestation root of the signed box config (
+    /// default the AWS Nitro Enclaves root).
     pub roots: &'a [Vec<u8>],
     /// Our own random nonce for this request.
     pub nonce: &'a [u8; NONCE_LEN],
@@ -78,7 +83,7 @@ pub struct Attested {
     pub timestamp_ms: u64,
     pub pcrs: [[u8; PCR_LEN]; 3],
     pub tls_spki_sha256: Hash32,
-    /// Pin `record_key_id -> record_public_key` for this box version (FORMATS §10).
+    /// Pin `record_key_id -> record_public_key` for this box version.
     pub record_key_id: Hash32,
     pub record_public_key: Vec<u8>,
 }
@@ -185,7 +190,7 @@ fn leaf_p384_key(leaf: &[u8]) -> Result<Vec<u8>, AttestRefusal> {
     Ok(cert.public_key().subject_public_key.data.to_vec())
 }
 
-/// Payload keys a Nitro attestation document carries; any other key is refused (§25.1 vectors).
+/// Payload keys a Nitro attestation document carries; any other key is refused (vectors).
 const PAYLOAD_KEYS: [&str; 9] = [
     "module_id",
     "digest",
@@ -203,7 +208,7 @@ const PAYLOAD_KEYS: [&str; 9] = [
 pub enum CheckTime {
     /// A live check: now (Unix ms).
     At(u64),
-    /// A stored document: its own signed `timestamp` (FORMATS §25.2; Nitro leaves live hours).
+    /// A stored document: its own signed `timestamp` (Nitro leaves live hours).
     DocumentTimestamp,
 }
 
@@ -239,7 +244,7 @@ fn opt_bytes(map: &[(Value, Value)], key: &'static str) -> Result<Option<Vec<u8>
 
 /// Verifies a COSE_Sign1 Nitro attestation document: structure, ES384 signature by the leaf, and
 /// the chain leaf -> cabundle -> one of `roots` (cabundle[0] must itself be a pinned root), at
-/// `when`. PCR0-2 must be present and not all zeros. Independent of box-attest-seal (§25.1).
+/// `when`. PCR0-2 must be present and not all zeros. Independent of box-attest-seal.
 pub fn verify_document(
     doc: &[u8],
     roots: &[Vec<u8>],
@@ -351,7 +356,7 @@ pub fn verify_document(
     })
 }
 
-/// Live check of an `AttestationResponse` (FORMATS §10): the document per `verify_document` at
+/// Live check of an `AttestationResponse`: the document per `verify_document` at
 /// `exp.at_ms`, plus our nonce, the activated PCR0-2, the TLS key and the record key bindings.
 pub fn verify_attestation(
     resp: &AttestationResponse,
@@ -399,6 +404,7 @@ pub fn verify_attestation(
     {
         return Err(AttestRefusal::RecordKey);
     }
+    root_claim_matches(resp, exp.roots)?;
     Ok(Attested {
         module_id: doc.module_id,
         timestamp_ms: doc.timestamp_ms,
@@ -407,6 +413,27 @@ pub fn verify_attestation(
         record_key_id: rk,
         record_public_key,
     })
+}
+
+/// The response's `attestation_root_sha256` is never trusted (the document is verified against
+/// OUR pinned roots); a claim naming another root means the box runs some other config: refuse.
+pub fn root_claim_matches(
+    resp: &AttestationResponse,
+    roots: &[Vec<u8>],
+) -> Result<(), AttestRefusal> {
+    if roots
+        .iter()
+        .any(|r| Hash32::of(r) == resp.attestation_root_sha256)
+    {
+        return Ok(());
+    }
+    Err(AttestRefusal::RootClaim(crate::cli::clean(
+        resp.attestation_root_sha256
+            .0
+            .chars()
+            .take(64)
+            .collect::<String>(),
+    )))
 }
 
 /// SHA-256 over the DER of the AWS Nitro Enclaves Root-G1 certificate, as AWS publishes it

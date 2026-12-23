@@ -8,7 +8,7 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// The KMS operations the watcher matches against box records (FORMATS §61.10).
+/// The KMS operations the watcher matches against box records.
 pub const MATCHED_KMS_OPS: [&str; 16] = [
     "Sign",
     "GenerateMac",
@@ -28,14 +28,14 @@ pub const MATCHED_KMS_OPS: [&str; 16] = [
     "PutKeyPolicy",
 ];
 
-/// Also matched (FORMATS §61.10). Kept separate so the array above stays a fixed size.
+/// Also matched. Kept separate so the array above stays a fixed size.
 pub const MATCHED_KMS_OPS_MORE: [&str; 2] = ["CreateAlias", "TagResource"];
 
 pub fn is_matched_kms_op(name: &str) -> bool {
     MATCHED_KMS_OPS.contains(&name) || MATCHED_KMS_OPS_MORE.contains(&name)
 }
 
-/// FORMATS §71.142 (A): the data-plane operations (use of a key, not management of it). By a
+/// (A): the data-plane operations (use of a key, not management of it). By a
 /// non-box principal they are W-KMS-1 only on box-catalog keys; every other matched operation is
 /// key management and stays W-KMS-1 on any key in the box account.
 pub fn is_data_plane_kms_op(name: &str) -> bool {
@@ -63,7 +63,7 @@ pub struct TrailEvent {
     /// The KMS key the call acted on: `resources[].ARN` of type `AWS::KMS::Key`, or else
     /// `requestParameters.keyId` when it is an ARN.
     pub key_arn: Option<String>,
-    /// Every key the call names (FORMATS §71.142 A): all `resources[]` ARNs of type
+    /// Every key the call names: all `resources[]` ARNs of type
     /// `AWS::KMS::Key`, then `requestParameters.keyId`, `sourceKeyId` and `destinationKeyId` as
     /// given (ARN, key id, alias or alias ARN). ReEncrypt names two keys.
     pub key_refs: Vec<String>,
@@ -72,10 +72,10 @@ pub struct TrailEvent {
     pub error_code: Option<String>,
     /// For `CreateKey`: the new key's ARN (`responseElements.keyMetadata.arn`, or the resource).
     pub created_key_arn: Option<String>,
-    /// For `CreateKey`: SHA-256 of the JCS form of `requestParameters.policy` (FORMATS §71.142 B).
+    /// For `CreateKey`: SHA-256 of the JCS form of `requestParameters.policy`.
     pub created_policy_jcs_sha256: Option<String>,
     /// For a successful-looking `PutKeyPolicy`: every PCR0 its Allow statements accept under a
-    /// `kms:RecipientAttestation:PCR0` condition (FORMATS §71.154 amendment: the narrow that
+    /// `kms:RecipientAttestation:PCR0` condition (amendment: the narrow that
     /// removes an old PCR0 ends its switch-edge window). None: not a PutKeyPolicy, or no policy.
     pub policy_pcr0s: Option<Vec<String>>,
     /// For `CreateAlias`: `requestParameters.aliasName` and `.targetKeyId` (as given).
@@ -371,7 +371,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// FORMATS §71.154 amendment: the PCR0s a PutKeyPolicy's Allow statements accept.
+    /// amendment: the PCR0s a PutKeyPolicy's Allow statements accept.
     #[test]
     fn allowed_pcr0s_reads_positive_allow_less_deny() {
         let policy = json!({"Statement": [
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!((al.len(), al[0].id), (1, crate::alarm::AlarmId::Aws9));
     }
 
-    /// §71.142: CreateKey carries its policy's JCS hash; CreateAlias its name and target; a
+    /// CreateKey carries its policy's JCS hash; CreateAlias its name and target; a
     /// ReEncrypt names both keys.
     #[test]
     fn parses_create_key_policy_hash_alias_fields_and_both_reencrypt_keys() {

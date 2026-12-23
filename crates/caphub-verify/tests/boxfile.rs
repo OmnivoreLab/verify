@@ -1,5 +1,4 @@
-//! Box signatures on stored chain objects (FORMATS §29) and record-key pins (§10, §16, §25.2).
-#![allow(dead_code, unused_imports)]
+//! Box signatures on stored chain objects and record-key pins.
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{
@@ -170,7 +169,7 @@ fn spec_formats_29_unknown_fields_and_other_kinds_are_refused() {
     assert!(matches!(r, Err(BoxFileError::Parse("key", _))));
 }
 
-// ---------- pins: only from a verified attestation (§10, §16, §25.2) ----------
+// ---------- pins: only from a verified attestation ----------
 
 const PCR: [u8; 48] = [0x5a; 48];
 
@@ -256,7 +255,7 @@ fn attested_at(record_key: &[u8], ts: u64) -> (Vec<u8>, AttestationResponse) {
         tls_spki_sha256: Hash32::of(b"tls"),
         record_key_id: Hash32::of(record_key),
         record_public_key: B64u::encode(record_key),
-        local_standin: false,
+        attestation_root_sha256: Hash32::of(root.der()),
     };
     (root.der().to_vec(), resp)
 }
@@ -295,15 +294,21 @@ fn log(pcr0: &str, off: bool) -> LogReport {
         enrolled_servers: Default::default(),
         break_glass: vec![],
         break_glass_total: 0,
+        integrations: Default::default(),
         stray_keys: vec![],
         beyond_end: vec![],
         fresh: true,
+        releases: Default::default(),
+        dev_passed: vec![],
+        dev_runner_since: None,
+        last_off_all: None,
+        last_off_box_version: Default::default(),
         box_versions_off: if off {
             [(pcr0.to_string(), OFF_AT)].into_iter().collect()
         } else {
             Default::default()
         },
-        // Activated at 0 (§69.8): one period, closed by the off switch when there is one.
+        // Activated at 0: one period, closed by the off switch when there is one.
         box_version_periods: [(pcr0.to_string(), vec![(0, off.then_some(OFF_AT))])]
             .into_iter()
             .collect(),
@@ -364,7 +369,41 @@ fn spec_formats_16_no_pin_when_record_key_does_not_match_the_document() {
     assert!(matches!(r, Err(BoxFileError::Attestation(_))));
 }
 
-// ---------- identity and key files (FORMATS §29.1: all three kinds), §34.3 boundary ----------
+/// a pin comes only from the caller's root (the signed box config's); the
+/// response's claimed root grants nothing and must match ours; another root or the Nitro root
+/// never pins.
+#[test]
+fn spec_formats_71_193_pin_only_against_the_pinned_root_claim_must_match() {
+    let k = BoxKey::new();
+    let rep = log(&hex::encode(PCR), false);
+    {
+        let (root, resp) = attested(&k.public());
+        let pin = pin_from_attestation(&resp, std::slice::from_ref(&root), &rep).unwrap();
+        assert_eq!(pin.pcr0, hex::encode(PCR));
+        assert_eq!(pin.record_key_id, k.id());
+        let mut claims_other = resp.clone();
+        claims_other.attestation_root_sha256 = Hash32::of(b"another root");
+        assert!(matches!(
+            pin_from_attestation(&claims_other, std::slice::from_ref(&root), &rep),
+            Err(BoxFileError::Attestation(
+                caphub_verify::attestation::AttestRefusal::RootClaim(_)
+            ))
+        ));
+        let (other_root, _) = attested(&k.public());
+        assert!(matches!(
+            pin_from_attestation(&resp, &[other_root], &rep),
+            Err(BoxFileError::Attestation(_))
+        ));
+        let aws = caphub_verify::attestation::aws_nitro_root_der().unwrap();
+        assert!(matches!(
+            pin_from_attestation(&resp, &[aws], &rep),
+            Err(BoxFileError::Attestation(_))
+        ));
+        assert!(pin_from_attestation(&resp, &[root], &log(&"00".repeat(48), false)).is_err());
+    }
+}
+
+// ---------- identity and key files (all three kinds), the off-switch boundary ----------
 
 use caphub_verify::boxfile::{verify_stored_box_file, BoxSigned};
 use pb_formats::identity::IdentityRecordFile;
@@ -459,7 +498,7 @@ fn spec_formats_29_a_file_is_only_valid_as_its_own_kind() {
         verify_box_file::<IdentityRecordFile>(&rb, &pins),
         Err(BoxFileError::Parse("identity", _))
     ));
-    // Unknown fields deep inside a record are refused as well (FORMATS §11).
+    // Unknown fields deep inside a record are refused as well.
     let extra = tamper(&id, "/record/credentials/0", {
         let mut c = serde_json::from_slice::<serde_json::Value>(&id).unwrap()["record"]
             ["credentials"][0]
@@ -492,7 +531,7 @@ fn spec_formats_34_3_off_time_boundary_for_every_file_kind() {
             "key" => verify_stored_box_file::<KeyRecordFile>(bytes, &pins, &off, t).map(|_| ()),
             _ => verify_stored_box_file::<RuleBookFile>(bytes, &pins, &off, t).map(|_| ()),
         };
-        // Inside the activated period [0, OFF_AT) counts (§69.8); at or after the off switch's
+        // Inside the activated period [0, OFF_AT) counts; at or after the off switch's
         // S3 time does not, and neither does anything before the activation.
         assert_eq!(at(OFF_AT - 1), Ok(()), "{kind}");
         assert_eq!(at(0), Ok(()), "{kind}");
@@ -586,7 +625,7 @@ fn spec_formats_29_non_canonical_stored_bytes_are_refused_even_with_a_valid_sign
     }
 }
 
-/// FORMATS §71.140 (contracts-v0.55): a G canary's KeyRecord carries `canary_role` and verifies
+/// (contracts-v0.55): a G canary's KeyRecord carries `canary_role` and verifies
 /// (strict decode); without it the record keeps its old bytes; a lowercase role is refused.
 #[test]
 fn spec_formats_71_140_a_key_record_with_a_canary_role_verifies() {
@@ -606,7 +645,7 @@ fn spec_formats_71_140_a_key_record_with_a_canary_role_verifies() {
     assert!(serde_json::from_value::<KeyRecordFile>(v).is_err());
 }
 
-/// A ledger-kept signer (FORMATS §71.36) from a stored attestation response.
+/// A ledger-kept signer from a stored attestation response.
 fn signer_of(resp: &AttestationResponse, pcr0: &str) -> pb_formats::api::RecordSigner {
     let doc = resp.document.decode().unwrap();
     pb_formats::api::RecordSigner {

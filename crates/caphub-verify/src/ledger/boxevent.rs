@@ -1,4 +1,4 @@
-//! The ledger envelope of a box record (FORMATS §49.5 (b), (c); pb-ledger service/boxingest.go
+//! The ledger envelope of a box record (pb-ledger service/boxingest.go
 //! `BoxEnvelopes`): `occurred_at` is the record's own time, `event_id` is derived from the record,
 //! its time and the stream, and `payload` is exactly `{record, record_hash}`. All three are
 //! recomputed from the record, so the ledger cannot re-date or re-label a box record.

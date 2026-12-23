@@ -4,7 +4,7 @@
 //! certificate would only be found later by the next run or another watcher.
 //!
 //! Endpoint contract (crt.sh): `GET {base}/?q=<host>&output=json`, `?q=%25.<host>` (every name
-//! under it, FORMATS §71.156) and `?q=%2A.<parent>` (§44.3) → JSON arrays of entries with an
+//! under it) and `?q=%2A.<parent>` → JSON arrays of entries with an
 //! integer `id`; `GET {base}/?d=<id>` → the certificate (PEM or DER).
 
 use std::io::{Read, Write};
@@ -249,12 +249,12 @@ pub fn fetch_logged(
             return Err(CtError::Http(format!("no logged certificate for {h}")));
         }
         ids.extend(found);
-        // FORMATS §71.156: every name UNDER the keys host too (the per-release `r<N>.<host>`, and
+        // every name UNDER the keys host too (the per-release `r<N>.<host>`, and
         // any other): each must carry an attested key. crt.sh's `%` wildcard, URL-encoded; empty
         // is fine (no such certificate yet).
         let body = get(&ep, &cfg, &subdomain_query(h), timeout)?;
         ids.extend(ids_from_listing(&body)?);
-        // FORMATS §44.3: a wildcard for the parent also covers the keys host. Expected to be empty
+        // a wildcard for the parent also covers the keys host. Expected to be empty
         // (CAA `issuewild ";"`); anything found must carry an attested key like any other.
         if let Some(q) = wildcard_query(h) {
             let body = get(&ep, &cfg, &q, timeout)?;
@@ -448,7 +448,7 @@ mod review_tests {
 }
 
 /// Cert Spotter (SSLMate), the second public source of logged certificates: anonymous, one query
-/// per host with subdomains and covering wildcards (FORMATS §44.3), paged by `after`.
+/// per host with subdomains and covering wildcards, paged by `after`.
 pub const CERTSPOTTER: &str = "https://api.certspotter.com";
 
 /// One page of Cert Spotter issuances: the certificates (each `cert_der` must hash to its
@@ -530,7 +530,7 @@ pub fn fetch_certspotter(
 }
 
 /// The union of the sources that answered, one certificate per SHA-256 of its DER; an error
-/// only if no source answered (FORMATS §33.2: the judgement counts if either source answers).
+/// only if no source answered (the judgement counts if either source answers).
 pub fn merge_sources(
     results: Vec<(&'static str, Result<Vec<LoggedCert>, CtError>)>,
 ) -> Result<Vec<LoggedCert>, String> {
@@ -563,7 +563,7 @@ pub fn merge_sources(
     Ok(out)
 }
 
-/// FORMATS §71.156: the crt.sh query for every certificate naming something under `host`
+/// the crt.sh query for every certificate naming something under `host`
 /// (`%.<host>`, with `%` URL-encoded).
 pub fn subdomain_query(host: &str) -> String {
     format!("/?q=%25.{host}&output=json")

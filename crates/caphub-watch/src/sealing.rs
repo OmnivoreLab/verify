@@ -1,4 +1,4 @@
-//! Sealing keys (FORMATS §71.32/§71.35/§71.119), from CloudTrail: each activated box version's
+//! Sealing keys, from CloudTrail: each activated box version's
 //! sealing key is resolved from the activation-era `CreateAlias alias/pb/sealing/<pcr0>` and the
 //! `CreateKey` it targets, both by the key-admin role in the signing account and region (the key
 //! denies alias and policy changes afterwards, so the pair is final). Cross-account `DescribeKey`
@@ -22,13 +22,13 @@ pub struct SealingConfig {
     pub region: String,
     /// The key-admin role (box-config `aws.key_admin_role_arn`).
     pub key_admin_role_arn: String,
-    /// FORMATS §71.142 (B), staging only: sealing keys made outside key-admin (by the SSO admin
+    /// (B), staging only: sealing keys made outside key-admin (by the SSO admin
     /// through CloudFormation), accepted because their policy grants no one PutKeyPolicy. Pinned
     /// in watch-config by key id and the SHA-256 of the JCS form of the key policy.
     pub pins: Vec<SealingPin>,
 }
 
-/// One watch-config `sealing_key_pins` entry (FORMATS §71.142 B).
+/// One watch-config `sealing_key_pins` entry.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SealingPin {
@@ -148,7 +148,7 @@ pub fn resolve(records: &[Value], wanted: &BTreeSet<String>, cfg: &SealingConfig
             created.insert(id.to_string(), arn.to_string());
         }
     }
-    // §71.142 (B): a pinned key's CreateKey in the verified trail must carry the pinned policy
+    // (B): a pinned key's CreateKey in the verified trail must carry the pinned policy
     // (JCS SHA-256); anything else (other policy, none, not JSON) HALTs its version. The pin, not
     // the creator, makes it a sealing key.
     let pin_of_pcr0 = |p: &str| cfg.pins.iter().find(|x| x.pcr0 == p);
@@ -180,15 +180,13 @@ pub fn resolve(records: &[Value], wanted: &BTreeSet<String>, cfg: &SealingConfig
                 s(r, "/requestParameters/targetKeyId").is_some_and(|t| key_id(t) == p.key_id)
             })
     };
-    let pinned_alarm = |pcr0: &str, r: &Value| {
-        Alarm {
+    let pinned_alarm = |pcr0: &str, r: &Value| Alarm {
         id: AlarmId::Aws3,
         subject: format!("event {}", event_id(r)),
         detail: format!(
-            "sealing alias of {pcr0} by a non-key-admin principal, to its pinned key (FORMATS §71.142, staging)"
+            "sealing alias of {pcr0} by a non-key-admin principal, to its pinned key (staging)"
         ),
         halt: None,
-    }
     };
     // Sealing CreateAlias attempts by PCR0, in time order.
     let mut aliases: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
@@ -202,7 +200,7 @@ pub fn resolve(records: &[Value], wanted: &BTreeSet<String>, cfg: &SealingConfig
     for v in aliases.values_mut() {
         v.sort_by(|a, b| s(a, "/eventTime").cmp(&s(b, "/eventTime")));
     }
-    // §71.119 amendment: a FAILED key-admin CreateAlias with AlreadyExists also checks the
+    // amendment: a FAILED key-admin CreateAlias with AlreadyExists also checks the
     // alias's current target. Aliases cannot be changed after creation, so that is the target of
     // the first successful CreateAlias in the verified trail. If it is not a key that key-admin
     // created, or no such CreateAlias was read (the target cannot be shown to be key-admin's),
@@ -293,7 +291,7 @@ pub fn resolve(records: &[Value], wanted: &BTreeSet<String>, cfg: &SealingConfig
                 ));
             }
         }
-        // §71.142 (B): a pinned version's sealing key IS its pin (whether or not the alias event
+        // (B): a pinned version's sealing key IS its pin (whether or not the alias event
         // is in the verified trail). An alias in the trail that names another key HALTs it.
         if let Some(pin) = pin_of_pcr0(pcr0) {
             if let Some(r) = first_ok.filter(|r| {
@@ -492,7 +490,7 @@ mod tests {
         assert!(r.keys.is_empty() && r.alarms[0].halt.is_some());
     }
 
-    /// §71.119 amendment: a failed key-admin CreateAlias with AlreadyExists HALTs unless the
+    /// amendment: a failed key-admin CreateAlias with AlreadyExists HALTs unless the
     /// alias's target is a key key-admin created (that case is the negative half of
     /// `a_second_create_alias_halts_and_the_first_success_resolves`).
     #[test]
@@ -599,7 +597,7 @@ mod tests {
         BTreeMap::from([(arn("k1"), P1.to_string()), (arn("k2"), P2.to_string())])
     }
 
-    /// FORMATS §71.119, one positive and one negative case per rule.
+    /// one positive and one negative case per rule.
     #[test]
     fn w_aws_15_rules() {
         let live = wanted(&[P1]); // P1 live, P2 switched off
@@ -652,7 +650,7 @@ mod tests {
         assert!(check(on_key("u", "Decrypt", deployer, "k1")).is_empty());
     }
 
-    /// FORMATS §71.142 (B): a staging sealing key made outside key-admin, pinned by key id and
+    /// (B): a staging sealing key made outside key-admin, pinned by key id and
     /// policy JCS SHA-256. The pinned alias resolves (W-AWS-3 ALARM only, no HALT); a CreateKey of
     /// it whose policy hash differs HALTs its version; an unpinned non-key-admin alias still
     /// HALTs; an alias to another key HALTs; the pin resolves even without the alias in the trail.

@@ -1,7 +1,7 @@
 //! `caphub verify rebuild` (SPEC "Release flow": signers and anyone rebuild and compare
-//! fingerprints; FORMATS §46). A build manifest (`build-<log>.json`, produced by ci-repro's
+//! fingerprints). A build manifest (`build-<log>.json`, produced by ci-repro's
 //! reproducible EIF build) must match a `release` entry of the verified release log on all seven
-//! §46.5 fields: image, log, commit, trust_root_sha256, input_fingerprint, docker_image_id, pcrs.
+//! fields: image, log, commit, trust_root_sha256, input_fingerprint, docker_image_id, pcrs.
 //! `tools` is informational. This module never builds anything (ci-repro owns the build).
 
 use std::collections::BTreeMap;
@@ -10,8 +10,8 @@ use pb_formats::common::{Hash32, FORMAT_VERSION};
 use pb_formats::releaselog::{BuildManifest, EntryBody, LogEntry};
 use pb_releaselog::{entry_key, key_number, parse_entry, LogVerifier, Outcome, StoredEntry};
 
-/// The one image `verify rebuild` compares today: the box enclave.
-pub const BOX_IMAGE: &str = "box-eif";
+/// The one image `verify rebuild` compares: the box enclave, under the name every reader requires of it.
+pub use pb_releaselog::BOX_IMAGE_NAME as BOX_IMAGE;
 
 /// Every applied entry of a release log, by seq, replaying a full listing exactly like
 /// `pb_releaselog::verify_log` (which reports only a summary).
@@ -62,7 +62,7 @@ fn is_hex(s: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// FORMATS §46.5 + §46.4 + §16: one line per field that does not match; empty = the build
+/// one line per field that does not match; empty = the build
 /// reproduces the release. `trust_root` is the 64-hex root the log was verified with: the manifest
 /// carries SHA-256 of the trust-root FILE (`<root>\n`).
 pub fn compare(

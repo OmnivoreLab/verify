@@ -1,8 +1,8 @@
-//! Proof-ledger primitives (FORMATS §49; pb-ledger core/commit.go, merkle.go, epoch.go,
+//! Proof-ledger primitives (pb-ledger core/commit.go, merkle.go, epoch.go,
 //! leafset.go, verify/tagcommit.go). Byte layouts are copied exactly; integers are big-endian.
 //!
 //! `Profile::Legacy` is pb-ledger's current code and vectors (unversioned tag-key domain, raw
-//! padding leaves). The §49 profile (versioned, length-prefixed tag-key commitment, `0x02`-prefixed
+//! padding leaves). The current profile (versioned, length-prefixed tag-key commitment, `0x02`-prefixed
 //! padding leaves, pinned `pb-ledger-leaf-v1`) is added with pb-formats' ledger constants once they
 //! are in a tag this crate pins; the functions here already take the profile as a parameter.
 
@@ -16,7 +16,7 @@ pub type H = [u8; 32];
 pub enum Profile {
     /// pb-ledger as of efe6a9b/07e128e: leaf domain from configuration.
     Legacy { leaf_domain: Vec<u8> },
-    /// FORMATS §49 (contracts-v0.24): pinned constants from pb-formats `ledger`.
+    /// (contracts-v0.24): pinned constants from pb-formats `ledger`.
     V49,
 }
 
@@ -77,7 +77,7 @@ pub fn pad_pair(p: &Profile, pad_key: &H, i: u32) -> (H, H) {
     let raw = hmac256(pad_key, &[b"leaf", &i.to_be_bytes()]);
     match p {
         Profile::Legacy { .. } => (t, raw),
-        // §49 P6: padding leaves are domain-separated from nodes (0x01) and real leaves (0x00).
+        // P6: padding leaves are domain-separated from nodes (0x01) and real leaves (0x00).
         Profile::V49 => (t, sha256(&[&[0x02], &raw])),
     }
 }
@@ -132,7 +132,7 @@ pub fn anchor_hash(prev: &H, epoch_root: &H, n: u64, leaf_count: u32) -> H {
 pub fn tag_key_commitment(p: &Profile, stream: &str, tag_key: &[u8]) -> H {
     match p {
         Profile::Legacy { .. } => sha256(&[b"caphub-ledger-tagkey", stream.as_bytes(), tag_key]),
-        // §49 P3: versioned domain, length-prefixed stream (u16be), tag key exactly 32 bytes
+        // P3: versioned domain, length-prefixed stream (u16be), tag key exactly 32 bytes
         // (`verify_stream` refuses any other length).
         Profile::V49 => {
             let len = u16::try_from(stream.len())
@@ -251,7 +251,7 @@ pub fn bucket_for(buckets: &[u32], count: u64) -> Option<u32> {
         .find(|b| u64::from(*b) >= count.max(1))
 }
 
-/// A ledger hash as pb-ledger serves it (FORMATS §49 P2, frozen): `"0x"` + 64 hex.
+/// A ledger hash as pb-ledger serves it (frozen): `"0x"` + 64 hex.
 pub fn parse_hash(s: &str) -> Option<H> {
     let h = s.strip_prefix("0x")?;
     if h.len() != 64 {

@@ -1,4 +1,4 @@
-//! The §49.6 epoch-root vectors (pb-formats `vectors/ledger.epoch_root.json`, FORMATS §59, from
+//! The epoch-root vectors (pb-formats `vectors/ledger.epoch_root.json`, from
 //! pb-ledger; read through `pb_formats::vectors`): the root key derived from a fixed seed (FIPS 204
 //! ML-DSA.KeyGen_internal), two valid signed roots, and every invalid one refused in its category.
 
@@ -43,8 +43,8 @@ fn outcome(file: &str, p: &LedgerRootKeyPin) -> Result<(), String> {
 #[test]
 fn spec_formats_49_6_root_key_from_seed_is_the_pinned_key() {
     let v = vectors();
-    // §61.8: vectors carry public values only; each test key seed is SHA-256 of a fixed label.
-    // §71.49: two keys, the second from epoch 5.
+    // vectors carry public values only; each test key seed is SHA-256 of a fixed label.
+    // two keys, the second from epoch 5.
     let p = pin(&v["pin"]);
     caphub_verify::ledger::epoch::check_pin(&p).unwrap();
     assert_eq!(p.keys.len(), 2);
@@ -238,7 +238,7 @@ fn spec_formats_49_6_external_mu_matches_pb_ledger() {
     let v = vectors();
     let p = pin(&v["pin"]);
     for c in v["valid"].as_array().unwrap() {
-        // The key in force for the root's epoch (§71.49).
+        // The key in force for the root's epoch.
         let r: EpochRoot = serde_json::from_str(c["file"].as_str().unwrap()).unwrap();
         let k = p
             .keys

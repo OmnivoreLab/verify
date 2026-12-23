@@ -1,6 +1,6 @@
-//! FORMATS §71.95: archived box attestations, `attestations/<pcr0>.json` in the release-log bucket
+//! archived box attestations, `attestations/<pcr0>.json` in the release-log bucket
 //! (public-read, create-only). The writer wraps the exact COSE_Sign1 document a box served (or
-//! pb-ledger stored, §19.5) and refuses to produce anything the verify side would not accept: the
+//! pb-ledger stored) and refuses to produce anything the verify side would not accept: the
 //! finished file is run through `caphub_verify::cert::archived_tls_spki` against the verified log
 //! before it is written or uploaded.
 
@@ -136,11 +136,17 @@ mod tests {
             enrolled_servers: Default::default(),
             break_glass: vec![],
             break_glass_total: 0,
+            integrations: Default::default(),
             stray_keys: vec![],
             beyond_end: vec![],
             fresh: true,
             box_versions_off: Default::default(),
             box_version_periods: Default::default(),
+            releases: Default::default(),
+            dev_passed: vec![],
+            dev_runner_since: None,
+            last_off_all: None,
+            last_off_box_version: Default::default(),
         }
     }
 
@@ -161,7 +167,7 @@ mod tests {
         )
     }
 
-    // FORMATS §71.95: the writer's file is exactly what verify reads (byte-identical to the real
+    // the writer's file is exactly what verify reads (byte-identical to the real
     // archive verify's tests use), at attestations/<pcr0>.json, binding the document's TLS SPKI.
     #[test]
     fn formats_71_95_writes_the_file_verify_accepts() {
